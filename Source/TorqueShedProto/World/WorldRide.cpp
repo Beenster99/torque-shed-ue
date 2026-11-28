@@ -5531,6 +5531,28 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			for (int S = 0; S < Segs && !StreetCorner && !InRingMouth; ++S)
 			{
 				if (SegOpen[S]) continue;
+				// ([smooth junctions stage 7] none where its grass would lie on a road's tarmac, the main road's own beyond a
+				// sharp mouth or another's: 1-10 cm over it, 3-6 m2 a junction, Plymouth, Telford. WHOLE_CORNERONTAROLD: as before)
+				{
+#if defined(_MSC_VER)
+					static const bool CornerOnTarOld = false;
+#else
+					static const bool CornerOnTarOld = std::getenv("WHOLE_CORNERONTAROLD") != nullptr;
+#endif
+					if (!CornerOnTarOld)
+					{
+						NearOpts AnyRoad;
+						AnyRoad.NoDecks = true;
+						AnyRoad.NoBores = true;
+						bool OnTar = false;
+						for (const P2& Q : {(CurveMid[S] + CurveMid[S + 1]) * 0.5, (CurveOut[S] + CurveOut[S + 1]) * 0.5, CurveMid[S], CurveMid[S + 1]})
+						{
+							NearHit Hit;
+							OnTar = OnTar || (NearestOf(Q.X, Q.Z, AnyRoad, Hit) && Hit.Dist < Hit.Half - 0.05 && std::fabs(Hit.Height - CurveH[S]) < 1.5);
+						}
+						if (OnTar) continue;
+					}
+				}
 				// (as two triangles, each made to face up: on a tight curve the four points may not lie in order)
 				const P3 In0 = At3(CurveAt[S], CurveH[S]), In1 = At3(CurveAt[S + 1], CurveH[S + 1]), Mid0 = At3(CurveMid[S], CurveH[S] - ShoulderDip), Mid1 = At3(CurveMid[S + 1], CurveH[S + 1] - ShoulderDip),
 					Out0 = At3(CurveOut[S], CurveH[S] - ShoulderDrop), Out1 = At3(CurveOut[S + 1], CurveH[S + 1] - ShoulderDrop);
