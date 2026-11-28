@@ -4910,8 +4910,41 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			const float* Edge = TownEdge ? Verge : VergeGrass;
 			const bool Street = StreetRow[K] != 0 && StreetRow[K + 1] != 0 && !A.Deck && !B.Deck;
 			// [roundabouts round 3] (the narrow gaps by a ring filled with tarmac, a hair under both roads)
-			if (Fill[0][0] > 0.0) Strip(A, B, A.Half + Fill[0][0], A.Half - 0.05, B.Half + Fill[0][1], B.Half - 0.05, -0.004, -0.004, Tarmac);
-			if (Fill[1][0] > 0.0) Strip(A, B, -A.Half + 0.05, -A.Half - Fill[1][0], -B.Half + 0.05, -B.Half - Fill[1][1], -0.004, -0.004, Tarmac);
+			// ([smooth junctions stage 7] its far edge on the other road's surface there, not out along this road's own
+			// tilt: both roads fill the gap, and on a side slope their two fills crossed 10-50 cm apart under a
+			// splitter's hatching, 50-80 m2 of steps a ring, Newcastle, Scarborough, Skipton. WHOLE_GAPFILLOLD: as before)
+			#if defined(_MSC_VER)
+			static const bool GapFillOld = false;
+#else
+			static const bool GapFillOld = std::getenv("WHOLE_GAPFILLOLD") != nullptr;
+#endif
+			const auto FillLift = [&](const Row& R, double Off)
+			{
+				if (GapFillOld) return -0.004;
+				const P2 At = R.At + R.Left * Off;
+				NearOpts Oth;
+				Oth.NotRoad = Which;
+				Oth.NoDecks = true;
+				Oth.NoBores = true;
+				NearHit Hit;
+				if (!NearestOf(At.X, At.Z, Oth, Hit) || Hit.Dist > Hit.Half + 0.5) return -0.004;
+				const double Theirs = Hit.Which == 0 ? Hit.Height + Hit.Cross : JoinedHeight(Hit.Which, At, Hit.Height + Hit.Cross);
+				const double Own = Settle(R, At, R.Height + RoadLine::CrossHeight(Off, R.Half, R.Bank));
+				const double D = Theirs - Own;
+				return std::fabs(D) < 1.0 ? D - 0.012 : -0.004;
+			};
+			for (int Sd = 0; Sd < 2; ++Sd)
+			{
+				if (Fill[Sd][0] <= 0.0) continue;
+				const double Sg = Sd == 0 ? 1.0 : -1.0;
+				const double Oa = Sg * (A.Half + Fill[Sd][0]), Ob = Sg * (B.Half + Fill[Sd][1]), Ia = Sg * (A.Half - 0.05), Ib = Sg * (B.Half - 0.05);
+				RideMesh& M = *Into;
+				const uint32_t V = uint32_t(M.Vertices());
+				// (left to right, as Strip: the greater offset first)
+				if (Sd == 0) { Put(A, Oa, FillLift(A, Oa), Tarmac); Put(A, Ia, -0.004, Tarmac); Put(B, Ob, FillLift(B, Ob), Tarmac); Put(B, Ib, -0.004, Tarmac); }
+				else { Put(A, Ia, -0.004, Tarmac); Put(A, Oa, FillLift(A, Oa), Tarmac); Put(B, Ib, -0.004, Tarmac); Put(B, Ob, FillLift(B, Ob), Tarmac); }
+				M.Idx.insert(M.Idx.end(), {V, V + 1, V + 2, V + 1, V + 3, V + 2});
+			}
 			// [roundabouts 156] (a painted splitter island over that gap: drawn below, once the whole road's are known)
 			for (int Sd = 0; Sd < 2; ++Sd)
 				if (Splitter[Sd] && Fill[Sd][0] > 0.0) Splits.push_back({K, Sd, A, B, Fill[Sd][0], Fill[Sd][1]});
