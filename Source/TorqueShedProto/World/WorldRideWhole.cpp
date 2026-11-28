@@ -1993,6 +1993,10 @@ void RidePlan::WholePieceIn(int Ji, RideMesh& Out, WholeShape* Shape) const
 	// (round each corner, a shoulder out from the tarmac's edge down into the ground, as a road's: ShoulderFlat nearly
 	// level, then down to just under the land as drawn by Shoulder)
 	std::unordered_map<long long, double> LandCache;
+	static const bool BandForeignOld = WhyOn("WHOLE_BANDFOREIGNOLD");
+	NearOpts BandRoads;
+	BandRoads.NoDecks = true;
+	BandRoads.NoBores = true;
 	for (size_t I = 0; I < R; ++I)
 	{
 		const size_t Jn = (I + 1) % R;
@@ -2030,9 +2034,27 @@ void RidePlan::WholePieceIn(int Ji, RideMesh& Out, WholeShape* Shape) const
 					const double Ahead = Dq.X * M.Out.X + Dq.Z * M.Out.Z, Side = std::fabs(Dq.X * M.Left.X + Dq.Z * M.Left.Z);
 					if (Ahead > -0.5 && Ahead < Shoulder + 4.0 && Side < M.P.Half + 0.3) Y = std::fmin(Y, M.P.Height + M.Rise * Ahead - 0.03 * Side - 0.03);
 				}
+				// ([stage 7] or over another road's tarmac beside the piece (a dual's other half, a road crossing near it): under
+				// it, the band 1-3 cm over it, 3-10 m2 of grass a junction, Newcastle, Beeston. WHOLE_BANDFOREIGNOLD: as before)
+				if (!BandForeignOld)
+				{
+					NearHit Hit;
+					if (NearestOf(Q.X, Q.Z, BandRoads, Hit) && Hit.Dist < Hit.Half + 0.3)
+					{
+						const double Theirs = Hit.Which == 0 ? Hit.Height + Hit.Cross : JoinedHeight(Hit.Which, Q, Hit.Height + Hit.Cross);
+						if (std::fabs(Theirs - Y) < 1.5) Y = std::fmin(Y, Theirs - 0.03);
+					}
+				}
 			}
 			return Vertex(Q, Y, MeetGrass, P2(0.0, 0.0));
 		};
+		if (!BandForeignOld)
+		{
+			// (none at all where its flat lies on another road's tarmac: lowered at its corners only, its middle still stood over it)
+			const P2 Mq = (Rim[I] + Oi * (ShoulderFlat * 0.5) + Rim[Jn] + Oj * (ShoulderFlat * 0.5)) * 0.5;
+			NearHit Hit;
+			if (std::isnan(TarIn(Mq)) && NearestOf(Mq.X, Mq.Z, BandRoads, Hit) && Hit.Dist < Hit.Half - 0.1 && std::fabs(Hit.Height - (Hi + Hj) * 0.5) < 1.5) continue;
+		}
 		const uint32_t A1 = Band(Rim[I], Oi, Hi, 0.0, -0.002), B1 = Band(Rim[Jn], Oj, Hj, 0.0, -0.002);
 		const uint32_t A2 = Band(Rim[I], Oi, Hi, ShoulderFlat, -ShoulderDip), B2 = Band(Rim[Jn], Oj, Hj, ShoulderFlat, -ShoulderDip);
 		const uint32_t A3 = Band(Rim[I], Oi, Hi, Shoulder, -1.0), B3 = Band(Rim[Jn], Oj, Hj, Shoulder, -1.0);
