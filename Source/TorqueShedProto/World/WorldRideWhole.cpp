@@ -1993,7 +1993,7 @@ void RidePlan::WholePieceIn(int Ji, RideMesh& Out, WholeShape* Shape) const
 	// (round each corner, a shoulder out from the tarmac's edge down into the ground, as a road's: ShoulderFlat nearly
 	// level, then down to just under the land as drawn by Shoulder)
 	std::unordered_map<long long, double> LandCache;
-	static const bool BandForeignOld = WhyOn("WHOLE_BANDFOREIGNOLD");
+	static const bool BandForeignOld = WhyOn("WHOLE_BANDFOREIGNOLD"), BandRimOld = WhyOn("WHOLE_BANDRIMOLD");
 	NearOpts BandRoads;
 	BandRoads.NoDecks = true;
 	BandRoads.NoBores = true;
@@ -2034,16 +2034,17 @@ void RidePlan::WholePieceIn(int Ji, RideMesh& Out, WholeShape* Shape) const
 					const double Ahead = Dq.X * M.Out.X + Dq.Z * M.Out.Z, Side = std::fabs(Dq.X * M.Left.X + Dq.Z * M.Left.Z);
 					if (Ahead > -0.5 && Ahead < Shoulder + 4.0 && Side < M.P.Half + 0.3) Y = std::fmin(Y, M.P.Height + M.Rise * Ahead - 0.03 * Side - 0.03);
 				}
-				// ([stage 7] or over another road's tarmac beside the piece (a dual's other half, a road crossing near it): under
-				// it, the band 1-3 cm over it, 3-10 m2 of grass a junction, Newcastle, Beeston. WHOLE_BANDFOREIGNOLD: as before)
-				if (!BandForeignOld)
+			}
+			// ([stage 7] or over another road's tarmac beside the piece (a dual's other half, a road crossing near it): under
+			// it, the band 1-3 cm over it, 3-10 m2 of grass a junction, Newcastle, Beeston; and its edge on the rim too, where
+			// such a road crosses it. WHOLE_BANDFOREIGNOLD: as before; WHOLE_BANDRIMOLD: out from the rim only)
+			if (!BandForeignOld && (From > 0.0 || !BandRimOld))
+			{
+				NearHit Hit;
+				if (NearestOf(Q.X, Q.Z, BandRoads, Hit) && Hit.Dist < Hit.Half + 0.3)
 				{
-					NearHit Hit;
-					if (NearestOf(Q.X, Q.Z, BandRoads, Hit) && Hit.Dist < Hit.Half + 0.3)
-					{
-						const double Theirs = Hit.Which == 0 ? Hit.Height + Hit.Cross : JoinedHeight(Hit.Which, Q, Hit.Height + Hit.Cross);
-						if (std::fabs(Theirs - Y) < 1.5) Y = std::fmin(Y, Theirs - 0.03);
-					}
+					const double Theirs = Hit.Which == 0 ? Hit.Height + Hit.Cross : JoinedHeight(Hit.Which, Q, Hit.Height + Hit.Cross);
+					if (std::fabs(Theirs - Y) < 1.5) Y = std::fmin(Y, Theirs - 0.03);
 				}
 			}
 			return Vertex(Q, Y, MeetGrass, P2(0.0, 0.0));
