@@ -2515,8 +2515,9 @@ void RidePlan::PlanWholeRing(size_t Ji, const std::vector<char>& OnRide)
 		if (W.Cut[A] > Most && !ShortDivideOld && Gone[A] <= 0.0 && Most >= 0.4 && std::find(Rr.Nodes.begin(), Rr.Nodes.end(), J.Arms[A].Node) == Rr.Nodes.end()) W.Cut[A] = Most;
 		// ([smooth junctions stage 7] still too long by a little (Milton Keynes' short links between its rings): its mouth just
 		// past the ring's edge, 30 cm, and a metre less room for the junction at its far end. WHOLE_RINGCUTOLD: as before)
-		if (W.Cut[A] > Most && !RingCutOld && Gone[A] + 0.3 <= std::fmax(0.5 * Long, Long - 5.0)) W.Cut[A] = std::fmax(Gone[A] + 0.3, std::fmin(W.Cut[A], std::fmax(0.5 * Long, Long - 5.0)));
-		if (W.Cut[A] > std::fmax(0.5 * Long, Long - 5.0) || (RingCutOld && W.Cut[A] > Most)) { WholeWhy[Ji] = static_cast<unsigned char>(27); if (WhyOn("WHOLE_RING_WHY")) std::printf("ring %d no: 7 cut %.1f long %.1f gone %.1f at %.0f %.0f\n", J.Ring, W.Cut[A], Long, Gone[A], J.At.X, J.At.Z); return; }
+		static const double RingFar = WhyOn("WHOLE_RINGFAR") ? std::atof(std::getenv("WHOLE_RINGFAR")) : 5.0;
+		if (W.Cut[A] > Most && !RingCutOld && Gone[A] + 0.3 <= std::fmax(0.5 * Long, Long - RingFar)) W.Cut[A] = std::fmax(Gone[A] + 0.3, std::fmin(W.Cut[A], std::fmax(0.5 * Long, Long - RingFar)));
+		if (W.Cut[A] > std::fmax(0.5 * Long, Long - RingFar) || (RingCutOld && W.Cut[A] > Most)) { WholeWhy[Ji] = static_cast<unsigned char>(27); if (WhyOn("WHOLE_RING_WHY")) std::printf("ring %d no: 7 cut %.1f long %.1f gone %.1f at %.0f %.0f\n", J.Ring, W.Cut[A], Long, Gone[A], J.At.X, J.At.Z); return; }
 	}
 	// ([smooth junctions 4b] the ride's road's mouths the same way past its corners; not drawn between them)
 	for (size_t R = 0; R < RideEdge.size(); ++R)
