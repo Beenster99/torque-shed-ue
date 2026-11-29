@@ -3279,11 +3279,13 @@ int RidePlan::JoinedOn(const JoinSet& Set, int Which, const P2& At, const P2& Le
 	return -1;
 }
 
-double RidePlan::JoinedHeightFrom(const JoinSet& Set, int Which, const P2& At, double Y, int Firm, double FirmBy) const
+double RidePlan::JoinedHeightFrom(const JoinSet& Set, int Which, const P2& At, double Y, int Firm, double FirmBy, const P2* RowAt) const
 {
 	// (as JoinedHeight: the ride's road first, then whichever other road is nearest)
 	if (Which <= 0) return Y;
-	if (WholeNear(Which, At)) return Y;   // [smooth junctions stage 3]
+	// ([stage 7] near a whole junction as its row is, every point across it alike: a row cut across by WholeNear's reach
+	// settled on one side and not the other, a 10 cm sliver, Milton Keynes)
+	if (WholeNear(Which, RowAt != nullptr ? *RowAt : At)) return Y;   // [smooth junctions stage 3]
 	if (!Set.Holds(At)) return JoinedHeight(Which, At, Y);
 	for (int Pass = 0; Pass < 2; ++Pass)
 	{
@@ -3590,7 +3592,12 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			FirmAt = R.At;
 			FirmOn = JoinedOn(Joins, Which, R.At, R.Left, FirmBy);
 		}
-		return JoinedHeightFrom(Joins, Which, At, Y, WholeJunctions ? FirmOn : -1, FirmBy);
+#if defined(_MSC_VER)
+		static const bool RowNearOld = false;
+#else
+		static const bool RowNearOld = std::getenv("WHOLE_NEARSPANOLD") != nullptr;
+#endif
+		return JoinedHeightFrom(Joins, Which, At, Y, WholeJunctions ? FirmOn : -1, FirmBy, RowNearOld ? nullptr : &R.At);
 	};
 	// [places stage 2] The pull-offs made for places near this bit of road (drawn at its end; no grass
 	// shoulder where one runs along it).
