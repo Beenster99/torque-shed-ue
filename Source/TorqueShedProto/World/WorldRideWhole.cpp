@@ -1325,7 +1325,7 @@ bool RidePlan::WholeNear(int Which, const P2& At) const
 	// was left unsettled out to the long one's mouth, two one-way roads side by side into a roundabout overlapping at their own
 	// heights 10-40 cm apart under the island's hatching, 50-80 m2 of steps a ring, Newcastle, Scarborough, Swindon.
 	// WHOLE_NEAROLD: the piece's reach)
-	static const bool NearOld = WhyOn("WHOLE_NEAROLD");
+	static const bool NearOld = WhyOn("WHOLE_NEAROLD"), NearSpanOld = WhyOn("WHOLE_NEARSPANOLD");
 	for (int Ji : It->second)
 	{
 		const WholePlan& W = WholeOf[size_t(Ji)];
@@ -1335,7 +1335,15 @@ bool RidePlan::WholeNear(int Which, const P2& At) const
 			const JunctionPlace& J = JunctionPlaces[size_t(Ji)];
 			const double Most = *std::max_element(W.Cut.begin(), W.Cut.end());
 			for (size_t A = 0; A < J.Arms.size() && A < W.Cut.size(); ++A)
-				if (J.Arms[A].Edge + 1 == Which) { Reach = W.Reach - (Most - W.Cut[A]); break; }
+				if (J.Arms[A].Edge + 1 == Which)
+				{
+					Reach = W.Reach - (Most - W.Cut[A]);
+					// ([stage 7] and out from its own node, not the junction's span: a dual's two halves through a wide
+					// junction were left unsettled 20-30 m out, overlapping at their own heights 10-15 cm apart,
+					// Scarborough. WHOLE_NEARSPANOLD: as before)
+					if (!NearSpanOld) Reach = std::fmin(Reach, W.Cut[A] + Area.Roads.Nodes[size_t(J.Arms[A].Node)].DistanceTo(J.At) + 2.0);
+					break;
+				}
 		}
 		if (At.DistanceTo(JunctionPlaces[size_t(Ji)].At) < Reach) return true;
 	}

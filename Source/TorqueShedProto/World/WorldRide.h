@@ -683,7 +683,7 @@ public:
 	void JoinSegs(int Which, double X0, double Z0, double X1, double Z1, JoinSet& Out) const;
 	// (false if no road's edge is within JoinLean, else NearestOf's best: MainOnly the ride's road alone)
 	bool NearestIn(const JoinSet& Set, const P2& At, bool MainOnly, JoinHit& Hit, int Settles = -1) const;
-	double JoinedHeightFrom(const JoinSet& Set, int Which, const P2& At, double Y, int Firm = -1, double FirmBy = 0.0) const;
+	double JoinedHeightFrom(const JoinSet& Set, int Which, const P2& At, double Y, int Firm = -1, double FirmBy = 0.0, const P2* RowAt = nullptr) const;
 	// [smooth junctions stage 5c] (the road whose tarmac a point of road Which lies on, -1 none; a road whose middle lies
 	// on Firm's tarmac settles its edge onto it level out to JoinFirm beyond Firm's edge)
 	int JoinedOn(const JoinSet& Set, int Which, const P2& At, const P2& Left, double& By) const;
