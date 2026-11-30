@@ -1295,8 +1295,15 @@ double RidePlan::WholeGround(double X, double Z, double Out) const
 			if (Dq < Best) { Best = Dq; Near = Q; }
 		}
 		if (Best >= Bench + Blend) continue;
-		const double Y = Sh->HeightAt(Near);
+		double Y = Sh->HeightAt(Near);
 		if (std::isnan(Y)) continue;
+		// ([stage 7] and under the lowest of its tarmac round here too, a grid step each way: the land runs straight 4 m
+		// from a point on a splitter island to the next, and rose 10-15 cm through tarmac falling away from its nearest
+		// edge, Skipton's ring. WHOLE_BENCHLOWOLD: its nearest edge's height only)
+		static const bool BenchLowOld = WhyOn("WHOLE_BENCHLOWOLD");
+		if (!BenchLowOld && !LandOld)
+			for (const P2& Off : {P2(4.0, 0.0), P2(-4.0, 0.0), P2(0.0, 4.0), P2(0.0, -4.0), P2(2.0, 0.0), P2(-2.0, 0.0), P2(0.0, 2.0), P2(0.0, -2.0)})
+				if (Sh->Inside(At + Off)) { const double Yo = Sh->HeightAt(At + Off); if (!std::isnan(Yo)) Y = std::fmin(Y, Yo); }
 		const double Edge = Y - (Sink + (FlushSink - Sink) * std::clamp(Best / 0.6, 0.0, 1.0));
 		if (Best <= Bench) Out = std::fmin(Out, Edge);
 		else if (Edge < Out) Out = Edge + (Out - Edge) * WholeJunctionBits::Ease01((Best - Bench) / Blend);
