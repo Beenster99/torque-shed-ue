@@ -612,6 +612,12 @@ void Install(Stream& Traffic)
 			E.R.Accel = std::min(E.R.Accel, Sp.Accel);
 			E.R.PassAccel = std::min(E.R.PassAccel, Sp.Accel);
 			E.R.Brake = std::min(E.R.Brake, Sp.Brake * 1.6);
+			// (riding in a group: the first leads, the rest follow in a staggered line)
+			if (Me->Group != 0)
+			{
+				E.R.Group = int32_t(Me->Group & 0x7fffffffu);
+				E.R.GroupSlot = Me->Group == Me->Id ? 0 : int32_t(1 + (Me->Id & 1u));
+			}
 			E.S.Across = Me->Shift;
 			Found = B->Of.emplace(Me->Id, E).first;
 		}
@@ -677,6 +683,8 @@ void Install(Stream& Traffic)
 			// (across from its lane's centre: a rider's is given so; a vehicle's own Shift is off its own lane's centre)
 			O.Across = N.Player ? N.Shift : (O.bSameWay ? N.Shift : Lanes - N.Shift);
 			O.PlayerId = N.Player ? N.RiderId : -1;
+			O.Group = N.Group != 0 ? int32_t(N.Group & 0x7fffffffu) : -1;
+			O.bPlayerGesture = N.Player && N.Gesture;
 			Near.push_back(O);
 		};
 		for (const TorqueTraffic::Near& N : In.Same) Add(N);
