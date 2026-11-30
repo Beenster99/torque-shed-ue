@@ -374,6 +374,9 @@ void ATorqueTraffic::Govern(float Dt)
 	const double RenderMs = FPlatformTime::ToMilliseconds(GRenderThreadTime);
 	const double GpuMs = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles(0));
 	const double Now = FMath::Max3(GameMs, RenderMs, GpuMs);
+	// (a hitch, a frame over 4 times the budget: loading, a level streaming in, a shader compiling: not the traffic's
+	// doing and not the steady frame, so left out)
+	if (Now > BudgetMs * 4.0 || Dt > 0.25f) return;
 	FrameMs = FrameMs <= 0.0 ? Now : FMath::Lerp(FrameMs, Now, FMath::Clamp(double(Dt) * 2.0, 0.0, 1.0));
 	const int32 Out = int32(Traffic->Vehicles().size());
 	if (FrameMs > BudgetMs)
@@ -389,21 +392,16 @@ void ATorqueTraffic::Govern(float Dt)
 			if (Cap != Was) UE_LOG(LogTemp, Log, TEXT("Torque traffic: frame %.1f ms over its %.1f ms budget: at most %d vehicles"), FrameMs, BudgetMs, Cap);
 		}
 	}
-	else if (FrameMs < BudgetMs * 0.8)
+	else
 	{
 		UnderFor += Dt;
 		OverFor = 0.0;
-		// Room again for three seconds: one more let out.
-		if (UnderFor >= 3.0 && Cap < 1000)
+		// Under budget for two seconds: one more let out (two at a time with a good margin).
+		if (UnderFor >= 2.0 && Cap < 1000)
 		{
 			UnderFor = 0.0;
-			Cap = Cap >= Out + 4 ? 1000 : Cap + 1;
+			Cap = Cap >= Out + 4 ? 1000 : Cap + (FrameMs < BudgetMs * 0.8 ? 2 : 1);
 		}
-	}
-	else
-	{
-		OverFor = FMath::Max(0.0, OverFor - Dt);
-		UnderFor = 0.0;
 	}
 }
 
@@ -475,7 +473,10 @@ void ATorqueTraffic::LoadLooks()
 	auto Load = [this, &Content](const std::string& Name) -> int32
 	{
 		const FString N = UTF8_TO_TCHAR(Name.c_str());
-		UStaticMesh* M = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("%s/%s.%s"), *Content, *N, *N));
+		// (ue_traffic_kit.py's import puts each at <content>/SM_X/StaticMeshes/SM_X, as import_glbs does; else straight in <content>)
+		UStaticMesh* M = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("%s/%s/StaticMeshes/%s.%s"), *Content, *N, *N, *N), nullptr, LOAD_NoWarn | LOAD_Quiet);
+		if (!M) M = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("%s/%s.%s"), *Content, *N, *N), nullptr, LOAD_NoWarn | LOAD_Quiet);
+		if (!M) UE_LOG(LogTemp, Warning, TEXT("Torque traffic: no mesh %s under %s"), *N, *Content);
 		return M ? MeshIndex(M) : -1;
 	};
 	int32 Missing = 0;
