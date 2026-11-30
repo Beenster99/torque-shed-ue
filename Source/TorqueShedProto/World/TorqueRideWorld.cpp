@@ -185,7 +185,8 @@ void Prepare(const TorqueWorld::RideMesh* M, FRidePrepared& Out)
 		Pt.Position = FVector(double(M->Pos[V]) * 100.0, double(M->Pos[V + 2]) * 100.0, double(M->Pos[V + 1]) * 100.0);
 		Pt.Normal = FVector(double(M->Nrm[V]), double(M->Nrm[V + 2]), double(M->Nrm[V + 1]));
 		Pt.UV0 = FVector2D(double(M->Uv[size_t(I) * 2]), double(M->Uv[size_t(I) * 2 + 1]));
-		Pt.UV1 = M->Uv1.size() >= size_t(Count) * 2 ? FVector2D(double(M->Uv1[size_t(I) * 2]), double(M->Uv1[size_t(I) * 2 + 1])) : FVector2D::ZeroVector;   // [real water]
+		// ([real water]; [road edges, Nov 30] each vertex's own where it has one: a UV1 a little short no longer loses the whole mesh's)
+		Pt.UV1 = M->Uv1.size() >= size_t(I) * 2 + 2 ? FVector2D(double(M->Uv1[size_t(I) * 2]), double(M->Uv1[size_t(I) * 2 + 1])) : FVector2D::ZeroVector;
 		Pt.Color = bColoured ? FLinearColor(M->Col[V], M->Col[V + 1], M->Col[V + 2], bAlpha ? M->Alpha[size_t(I)] : 1.0f).ToFColor(false) : FColor(255, 255, 255);
 		Pt.Tangent = FProcMeshTangent();
 		Sec.SectionLocalBox += Pt.Position;

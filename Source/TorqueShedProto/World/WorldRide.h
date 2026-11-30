@@ -807,6 +807,9 @@ public:
 	void RoadPiece(int Which, int First, int Last, RideMesh& Out) const;
 	// [smooth junctions 4b] (RoadPiece's work, the ride's road kept to KeepFrom..KeepTo along, about the given origin)
 	void RoadPieceIn(int Which, int First, int Last, double KeepFrom, double KeepTo, double Ox, double Oz, RideMesh& Out) const;
+	// [road edges, Nov 30] (RoadPiece's last step, on the whole piece with its junctions: the verge band's grass takes the
+	// land's colour there, for M_RideRoad; every vertex's UV1 and alpha then filled, so the game never drops UV1)
+	void VergeLandColours(RideMesh& Out) const;
 	// [road rulebook D1, C6] The limit a road's paint follows (mph): the ride's road's own, another road's as the rule
 	// assumes it (30 mph where it is a town street); and whether a road's end (0 its first point's) is one of the
 	// through road's arms at its junction, so its centre line turns to a warning line before it.
