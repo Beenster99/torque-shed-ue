@@ -794,7 +794,7 @@ void RidePlan::PlanWholeJunctions(const std::vector<int>& Path)
 		// turned down, the old pieces stepped worse, a fifth of the bad junctions turned down for room (code 10).
 		// WHOLE_SHORTOLD: as before)
 		static const bool ShortOld = WhyOn("WHOLE_SHORTOLD");
-		static const double ShortFrac = WhyOn("WHOLE_SHORTFRAC") ? std::atof(std::getenv("WHOLE_SHORTFRAC")) : 0.5;
+		static const double ShortFrac = WhyOn("WHOLE_SHORTFRAC") ? std::atof(std::getenv("WHOLE_SHORTFRAC")) : 0.3;   // ([stage 7] was 0.5: UK w89 against w87)
 		for (int Try = 0; Try < (CornerOld ? 1 : ShortOld ? 2 : 3); ++Try)
 		{
 		if (Try >= 1)
