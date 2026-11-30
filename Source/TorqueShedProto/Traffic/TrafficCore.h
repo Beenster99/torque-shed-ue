@@ -169,8 +169,10 @@ struct Near
 	double Along = 0.0;    // metres ahead (+) or behind (-) of the vehicle, middle to middle, the way it is going
 	double V = 0.0;        // m/s the same way as the vehicle (an oncoming one is negative)
 	double Length = 4.3;
-	double Shift = 0.0;
-	bool Player = false;   // a rider (RiderId says which)
+	double Shift = 0.0;    // a vehicle: off its own lane's centre (+ towards the crown); a rider: off the BRAIN's vehicle's
+	                       // lane centre (+ towards the crown), so 0 is right in its way
+	int Dir = 1;           // +1 going the vehicle's way, -1 towards it (a rider: by how it is moving, else its lane)
+	bool Player = false;   // a rider (RiderId says which; Kind Biker, Length 2.2)
 	int RiderId = -1;
 	bool Out = false;      // overtaking
 };
@@ -178,6 +180,7 @@ struct BrainIn
 {
 	const Vehicle* Me = nullptr;
 	const Rail* Road = nullptr;
+	double Dt = 0.0;            // this step's seconds
 	double Limit = 26.8;        // m/s here
 	double LaneHalf = 1.4;      // half its lane's width
 	double RoadHalf = 2.5;      // half the carriageway's
@@ -185,8 +188,8 @@ struct BrainIn
 	double SightClear = 0.0;    // how far ahead the road is straight enough to see along (m)
 	double Grade = 0.0;         // rise per metre the way it is going
 	bool Junction = false;      // in or near a junction mouth (no overtaking)
-	std::vector<Near> Same;     // in its own lane (and riders on its side of the road), within 200 m
-	std::vector<Near> Oncoming; // in the other lane (and riders on that side), within 400 m
+	std::vector<Near> Same;     // going its way (overtaking ones too, Out set), 200 m behind to 200 m ahead
+	std::vector<Near> Oncoming; // going the other way, 50 m behind to 400 m ahead
 };
 struct BrainOut
 {
@@ -194,7 +197,7 @@ struct BrainOut
 	double TargetShift = 0.0;   // m off its lane's centre it wants (eased at ShiftRate)
 	bool Overtaking = false;    // out: followers in its lane ignore it
 	int Ind = 0;
-	uint8_t Aux = 0;            // passed to its view and through co-op (a gesture)
+	uint8_t Aux = 0;            // passed to its view and through co-op unchanged (a biker's gesture and its counter)
 };
 using Brain = std::function<void(const BrainIn& In, BrainOut& Out)>;
 
