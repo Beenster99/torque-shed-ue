@@ -441,6 +441,27 @@ void AddStops(const RidePlan& Plan, Rail& Out)
 		return false;
 	};
 
+	// [stage 7] Level crossings: a line each side, back from the rails' bed (stopped at while it warns of a train).
+	for (const RidePlan::LevelCrossing& C : Plan.LevelCrossings)
+	{
+		if (!InBox(C.Mid, 40.0)) continue;
+		const double Back = RidePlan::RailBedHalf + C.Spread * 0.5 + 2.0;
+		for (const double Sc : Passes(Out, Grid, C.Mid.X, C.Mid.Z, C.Half + 6.0))
+			for (const int Dir : {1, -1})
+			{
+				const double S = BackTo(Out, Sc, Dir, C.Mid.X, C.Mid.Z, Back);
+				if (std::isnan(S) || !Way(S, Dir)) continue;
+				RailStop St;
+				St.S = S;
+				St.Dir = Dir;
+				St.Kind = EStop::Crossing;
+				St.X = C.Mid.X;
+				St.Z = C.Mid.Z;
+				St.Junction = C.Key;
+				Out.Stops.push_back(St);
+			}
+	}
+
 	// 2. Roundabouts: give way to the ring where the rail joins it.
 	for (size_t Ri = 0; Ri < Plan.RoadRings.size(); ++Ri)
 	{
@@ -733,6 +754,39 @@ void FeedersFor(const RidePlan& Plan, const Rail& On, double S, double Along, in
 	}
 	std::sort(Cands.begin(), Cands.end(), [](const Cand& A, const Cand& B) { return A.From < B.From; });
 	std::vector<std::string> Keys = Have;
+	// [stage 7] A dual carriageway's other half (its traffic the other way, across the central reservation): from a
+	// one-way stretch of it near S, looked for on its offside.
+	for (double D = 0.0; D <= std::min(Along, 600.0) && int(Out.size()) < Most; D += 150.0)
+		for (const int Sd : {1, -1})
+		{
+			if (D == 0.0 && Sd < 0) continue;
+			const double At = S + Sd * D;
+			if (At < On.SMin() || At > On.SMax()) continue;
+			const Rail::Sample A = On.At(At);
+			if (A.OneWay == 0 || int(Out.size()) >= Most) continue;
+			const double Hx = A.Fx * A.OneWay, Hz = A.Fz * A.OneWay;
+			const double Off = On.KeepLeft ? 1.0 : -1.0;   // (its offside: the right where they keep left)
+			for (const double Far : {A.Half + 4.0, A.Half + 9.0, A.Half + 16.0, A.Half + 26.0})
+			{
+				const double Px = A.X - Hz * Far * Off, Pz = A.Z + Hx * Far * Off;
+				std::vector<Part> Parts;
+				if (!PartsFor(Plan, Px, Pz, Parts)) continue;
+				const std::string Key = KeyOf(Parts);
+				if (std::find(Keys.begin(), Keys.end(), Key) != Keys.end()) break;
+				Rail Made;
+				if (!Build(Plan, Parts, Made)) continue;
+				// (one way, the other way: the other half)
+				double Ms = 0.0, Ml = 0.0;
+				if (!Made.Project(Px, Pz, 6.0, Ms, Ml)) continue;
+				const Rail::Sample B = Made.At(Ms);
+				if (B.OneWay == 0 || (B.Fx * B.OneWay) * Hx + (B.Fz * B.OneWay) * Hz > -0.5) continue;
+				Keys.push_back(Key);
+				Made.Feeder = true;
+				Made.Pair = true;
+				Out.push_back(std::move(Made));
+				break;
+			}
+		}
 	for (const Cand& C : Cands)
 	{
 		for (const RidePlan::JunctionArm& A : C.J->Arms)

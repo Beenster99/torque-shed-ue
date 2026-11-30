@@ -94,6 +94,13 @@ void ATorqueLevelCrossing::Warn(const UWorld* W, uint32 InKey, bool bTrainNear)
 	TLx::Warned().FindOrAdd(InKey) = bTrainNear;
 }
 
+bool ATorqueLevelCrossing::TrainWarned(const UWorld* W, uint32 InKey)
+{
+	(void)W;
+	const bool* bNear = TLx::Warned().Find(InKey);
+	return bNear && *bNear;
+}
+
 double ATorqueLevelCrossing::LeadSeconds(int32 InType)
 {
 	switch (InType)

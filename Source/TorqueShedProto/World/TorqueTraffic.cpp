@@ -4,6 +4,7 @@
 #include "Traffic/TrafficHooks.h"
 #include "Traffic/TrafficRoads.h"
 #include "World/RideCosts.h"
+#include "World/TorqueLevelCrossing.h"
 #include "World/TorqueRideWorld.h"
 #include "World/WorldRide.h"
 #include "Sim/BikeContacts.h"
@@ -118,6 +119,8 @@ void ATorqueTraffic::MakeStream()
 			}
 		return false;
 	};
+	// [stage 7] Level crossings: stopped at while they warn of a train.
+	Traffic->CrossingShut = [Self](uint32_t Key) { return Self.IsValid() && ATorqueLevelCrossing::TrainWarned(Self->GetWorld(), Key); };
 	for (const std::function<void(TorqueTraffic::Stream&)>& Hook : TorqueTraffic::Hooks::OnStream()) Hook(*Traffic);
 }
 
