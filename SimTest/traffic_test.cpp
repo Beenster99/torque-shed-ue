@@ -649,6 +649,23 @@ int main()
 		std::printf("bike stood in the road: %d cars made, %d went round it, %d steps touching it (closest %.2f m clear), %d crashes\n", Made, Past, Hits, Closest, Wrong);
 		Expect(Made > 20 && Past >= 20 && Queued <= 4 && Hits == 0 && Closest > 0.5 && Wrong == 0, "bike stood in the road: traffic goes round it, wide, when clear");
 	}
+	// --- [178] the cars' paints: Britain's mix, plenty of colour, the same car always the same colour ---
+	{
+		std::map<std::string, int> Seen;
+		int Dull = 0;
+		for (uint32_t Id = 1; Id <= 4000; ++Id)
+		{
+			float Rgb[3];
+			const std::string Name = CarPaint(Id * 7919u, Rgb);
+			++Seen[Name];
+			Dull += Name.find("grey") != std::string::npos || Name == "black" || Name == "silver" || Name.find("white") != std::string::npos;
+		}
+		float A[3], B[3];
+		CarPaint(12345u, A);
+		CarPaint(12345u, B);
+		std::printf("car paints: %zu colours over 4000 cars, %.0f%% grey, black, white or silver\n", Seen.size(), 100.0 * Dull / 4000.0);
+		Expect(Seen.size() >= 15 && Dull < 4000 * 0.6 && A[0] == B[0] && A[1] == B[1] && A[2] == B[2], "car paints: many colours, not mostly grey, the same each time");
+	}
 	// --- [178] the robot rider hangs back behind traffic in its path, stops short of one stood, ignores the oncoming ---
 	{
 		std::vector<VehicleView> Shown(3);

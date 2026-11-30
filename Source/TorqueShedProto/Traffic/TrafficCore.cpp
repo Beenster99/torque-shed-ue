@@ -102,7 +102,38 @@ size_t Rail::Below(double S) const
 	return std::min(size_t(It - Pts.begin()) - 1, Pts.size() - 2);
 }
 
-Rail::Sample Rail::At(double S) const
+void Rail::Averaged(double S, double W, double& X, double& Z) const
+{
+	// (the laid line's average place over S - W to S + W: each piece between by its length)
+	auto Flat = [this](double Sat, size_t K, double& Px, double& Pz) {
+		const RailPoint& P = Pts[K];
+		const RailPoint& Q = Pts[K + 1];
+		const double U = Clamp((Sat - P.S) / std::max(Q.S - P.S, 1e-6), -2.0, 3.0);
+		Px = Lerp(P.X, Q.X, U);
+		Pz = Lerp(P.Z, Q.Z, U);
+	};
+	const double S0 = S - W, S1 = S + W;
+	size_t K = Below(S0);
+	double Sx = 0.0, Sz = 0.0, From = S0, X0 = 0.0, Z0 = 0.0;
+	Flat(S0, K, X0, Z0);
+	while (From < S1 - 1e-9)
+	{
+		const double To = K + 2 < Pts.size() ? std::min(S1, Pts[K + 1].S) : S1;
+		double Tx = 0.0, Tz = 0.0;
+		Flat(To, K, Tx, Tz);
+		Sx += (X0 + Tx) * 0.5 * (To - From);
+		Sz += (Z0 + Tz) * 0.5 * (To - From);
+		From = std::max(From, To);
+		X0 = Tx;
+		Z0 = Tz;
+		if (K + 2 < Pts.size()) ++K;
+		else break;
+	}
+	X = Sx / std::max(2.0 * W, 1e-9);
+	Z = Sz / std::max(2.0 * W, 1e-9);
+}
+
+Rail::Sample Rail::At(double S, bool Laid) const
 {
 	Sample Out;
 	if (Pts.size() < 2) return Out;
@@ -121,6 +152,33 @@ Rail::Sample Rail::At(double S) const
 	{
 		Out.Fx /= F;
 		Out.Fz /= F;
+	}
+	// [178] (beenster: "the AI have a tendency to 'jolt' around a corner, turning a small amount instantly") The line
+	// as driven is the laid one smoothed: its place the laid line averaged over SmoothM either side (a corner's apex cut by
+	// a little, as a driver does), its heading the way from that smoothed line SmoothM behind to SmoothM ahead. So it turns
+	// into a corner and out of it gradually over about 4 SmoothM (its turn rate builds and eases off, as a driver's wheel
+	// is wound on and off), however close the points are. The points stay as laid.
+	if (Pts.size() >= 3 && !Laid)
+	{
+		const double W = std::min({SmoothM, (S - Pts.front().S) * 0.5, (Pts.back().S - S) * 0.5});
+		if (W > 0.25)
+		{
+			double Bx = 0.0, Bz = 0.0, Fx1 = 0.0, Fz1 = 0.0;
+			Averaged(S - W, W, Bx, Bz);
+			Averaged(S + W, W, Fx1, Fz1);
+			const double Hx = Fx1 - Bx, Hz = Fz1 - Bz, Hl = std::hypot(Hx, Hz);
+			if (Hl > 1e-6)
+			{
+				Out.Fx = Hx / Hl;
+				Out.Fz = Hz / Hl;
+			}
+			// (its place the same smoothing as its heading, so it goes the way it faces: the averaged line averaged again,
+			// by Simpson's rule over the three)
+			double Mx = 0.0, Mz = 0.0;
+			Averaged(S, W, Mx, Mz);
+			Out.X = (Bx + 4.0 * Mx + Fx1) / 6.0;
+			Out.Z = (Bz + 4.0 * Mz + Fz1) / 6.0;
+		}
 	}
 	Out.Grade = (B.Y - A.Y) / Len;
 	const RailPoint& N = T < 0.5 ? A : B;
@@ -234,16 +292,21 @@ void Stream::Clear() { List.clear(); }
 
 double Stream::LaneOffset(const Rail& R, double S, int Dir, EKind Kind) const
 {
-	const Rail::Sample At = R.At(S);
 	const double HalfW = SpecOf(Kind).HalfWidth;
 	const double Keep = R.KeepLeft ? -1.0 : 1.0;   // its side of the road, to the right of the way it goes: -1 its left
-	double Lane;
-	if (At.OneWay != 0)
-		// One way: the nearside lane of two (or the middle of a narrow one-way street).
-		Lane = At.Half >= 3.0 ? std::max(At.Half * 0.5, HalfW + 0.2) : std::max(0.0, At.Half - HalfW - 0.4);
-	else
+	auto LaneAt = [&R, HalfW](double Sat) {
+		const Rail::Sample At = R.At(Sat, true);
+		if (At.OneWay != 0)
+			// One way: the nearside lane of two (or the middle of a narrow one-way street).
+			return At.Half >= 3.0 ? std::max(At.Half * 0.5, HalfW + 0.2) : std::max(0.0, At.Half - HalfW - 0.4);
 		// (on a single-track lane that is near the middle: it keeps its wheels on the tarmac)
-		Lane = std::min({std::max(At.Half * LaneShare, HalfW + 0.2), std::max(At.Half - HalfW - 0.1, HalfW + 0.1), std::max(0.0, At.Half - HalfW - 0.15)});
+		return std::min({std::max(At.Half * LaneShare, HalfW + 0.2), std::max(At.Half - HalfW - 0.1, HalfW + 0.1), std::max(0.0, At.Half - HalfW - 0.15)});
+	};
+	// [178] (no sideways step where the road turns one way or changes width: eased over 24 m, a triangle of samples
+	// 2 m apart, so even at 70 mph it drifts across a width change rather than stepping)
+	double Lane = 0.0;
+	for (int K = -6; K <= 6; ++K) Lane += double(7 - (K < 0 ? -K : K)) * LaneAt(S + 2.0 * K);
+	Lane /= 49.0;
 	// (right of the middle the way S grows: its own right is that times Dir)
 	return Keep * double(Dir) * Lane;
 }
@@ -877,7 +940,26 @@ void Stream::FollowOthers(const Vehicle& V, const Rail& R, double Half, double& 
 		{
 			// (not going its way: only one stood or crawling across its path ahead, not waiting at a line of its own, is
 			// stopped behind as a thing in the road; one moving across is the junction's to sort out)
-			if (Same < -0.6 || O.V > 2.0 || O.Pending != 0) continue;
+			if (Same < -0.6) continue;
+			if (O.V > 2.0 || O.Pending != 0)
+			{
+				// [178] (moving: the junction sorts those out, all but one turning off ahead of it whose back end is still in
+				// its lane, an artic's trailer swinging round into a side road: it hangs back behind that till it is clear. Only
+				// one it is behind (not one coming at its side), so the two never wait for each other.)
+				if ((Mp.X - Op.X) * Op.Hx + (Mp.Z - Op.Z) * Op.Hz > 0.0) continue;
+				// (its body from the middle back, where it is along its rail: a long one's back half follows the bend round)
+				const int Bits = So.Length > 6.0 ? 4 : 2;
+				for (int K = 0; K <= Bits; ++K)
+				{
+					Place Bit;
+					if (!PlaceAt(O, O.S - O.Dir * So.Length * 0.5 * double(K) / double(Bits), Bit)) continue;
+					const double Tx = Bit.X - Mp.X, Tz = Bit.Z - Mp.Z;
+					const double TAhead = Tx * Mp.Hx + Tz * Mp.Hz, TAside = std::fabs(-Tx * Mp.Hz + Tz * Mp.Hx);
+					if (TAhead <= 0.0 || TAhead > 80.0 || TAside > Sp.HalfWidth + So.HalfWidth + 0.3) continue;
+					Follow(V, V.S + V.Dir * TAhead, So.Length * 0.25 / double(Bits), Half, std::max(0.0, O.V * Same), Hold);
+				}
+				continue;
+			}
 			const double Cr = std::fabs(Op.Hx * Mp.Hz - Op.Hz * Mp.Hx), Dt2 = std::fabs(Same);
 			const double AlongExt = Dt2 * So.Length * 0.5 + Cr * So.HalfWidth, AcrossExt = Cr * So.Length * 0.5 + Dt2 * So.HalfWidth;
 			const double Ahead = Dx * Mp.Hx + Dz * Mp.Hz, Aside = std::fabs(-Dx * Mp.Hz + Dz * Mp.Hx);
@@ -918,11 +1000,16 @@ void Stream::FollowOthers(const Vehicle& V, const Rail& R, double Half, double& 
 
 bool Stream::Blocked(const Vehicle& V, const Rail& R, const RailStop& St) const
 {
-	(void)R;
 	const size_t Me = size_t(&V - List.data());
 	const bool HavePlaces = Places.size() == List.size();
-	const double MyHx = HavePlaces && Me < Places.size() ? Places[Me].Hx : 1.0, MyHz = HavePlaces && Me < Places.size() ? Places[Me].Hz : 0.0;
-	// Something in the junction, or coming to it within a few seconds (as a driver at the line sees it).
+	// [178] (the way its road goes coming up to the line, as laid: the smoothed line it drives is already swinging into
+	// the turn there, and the oncoming must still read as oncoming)
+	const Rail::Sample Up = R.At(St.S - V.Dir * 6.0, true);
+	const double MyHx = Up.Fx * V.Dir, MyHz = Up.Fz * V.Dir;
+	// Something in the junction, or coming to it within a few seconds (as a driver at the line sees it). [178] A long one
+	// (a lorry, a bus, an artic) takes longer to pull out and clear the road, so it wants a longer gap: about 7.5 s for an
+	// artic against 4.5 s for a car.
+	const double Wait = 4.5 + std::max(0.0, SpecOf(V.Kind).Length - 5.0) * 0.25;
 	auto Holds = [&](double X, double Z, double Hx, double Hz, double Speed, double Reach) {
 		if (St.Kind == EStop::TurnAcross && Hx * MyHx + Hz * MyHz > -0.3) return false;   // (turning across: only the oncoming)
 		const double Dx = St.X - X, Dz = St.Z - Z;
@@ -930,7 +1017,7 @@ bool Stream::Blocked(const Vehicle& V, const Rail& R, const RailStop& St) const
 		if (D < St.Clear + Reach) return true;
 		if (D > 120.0) return false;
 		const double Closing = Speed * (Hx * Dx + Hz * Dz) / std::max(D, 1e-6);
-		return Closing > 0.5 && (D - St.Clear) / Closing < 4.5;
+		return Closing > 0.5 && (D - St.Clear) / Closing < Wait;
 	};
 	for (size_t I = 0; I < List.size(); ++I)
 	{
@@ -1152,7 +1239,8 @@ double Stream::NextStop(Vehicle& V, const Rail& R, double Dt)
 	V.Pending = Next->Junction ? Next->Junction : 1u;
 	const double Creep = Next->Kind == EStop::GiveWay ? 4.5 : Next->Kind == EStop::Ring ? 6.0 : 3.5;
 	double Allow = std::sqrt(Creep * Creep + 2.0 * Sp.Brake * 0.6 * std::max(D - 0.5, 0.0));
-	if (D < 6.0)
+	// [178] (it looks from far enough back to stop at the line: an artic's weaker brakes need more than a car's 6 m)
+	if (D < std::max(6.0, V.V * V.V / (2.0 * Sp.Brake) + 1.5))
 	{
 		if (!Blocked(V, R, *Next))
 		{
@@ -1770,5 +1858,55 @@ double RiderHoldFor(const std::vector<VehicleView>& Shown, double X, double Z, d
 	}
 	(void)V;
 	return Most;
+}
+
+// ------------------------------------------------------------------------------------------------- car paint (178)
+
+const char* CarPaint(uint32_t Id, float Out[3])
+{
+	struct Paint { const char* Name; float R, G, B; int Weight; };
+	static const Paint Paints[] = {
+		{"mid grey", 0.12f, 0.125f, 0.13f, 9},
+		{"dark grey", 0.045f, 0.047f, 0.05f, 7},
+		{"black", 0.006f, 0.006f, 0.007f, 11},
+		{"white", 0.8f, 0.8f, 0.78f, 11},
+		{"pearl white", 0.7f, 0.68f, 0.62f, 3},
+		{"silver", 0.55f, 0.56f, 0.57f, 7},
+		{"navy", 0.008f, 0.018f, 0.07f, 5},
+		{"bright blue", 0.03f, 0.12f, 0.45f, 6},
+		{"pale blue", 0.2f, 0.32f, 0.5f, 3},
+		{"red", 0.42f, 0.012f, 0.01f, 6},
+		{"deep red", 0.16f, 0.006f, 0.008f, 4},
+		{"racing green", 0.006f, 0.04f, 0.015f, 3},
+		{"lime green", 0.2f, 0.4f, 0.05f, 1},
+		{"teal", 0.01f, 0.12f, 0.12f, 2},
+		{"orange", 0.6f, 0.12f, 0.008f, 3},
+		{"yellow", 0.65f, 0.45f, 0.02f, 2},
+		{"bronze", 0.22f, 0.12f, 0.05f, 2},
+		{"beige", 0.38f, 0.32f, 0.22f, 1},
+		{"purple", 0.08f, 0.02f, 0.14f, 1},
+	};
+	int Total = 0;
+	for (const Paint& P : Paints) Total += P.Weight;
+	uint32_t H = Id * 2246822519u ^ 0x5bd1e995u;
+	H ^= H >> 13;
+	H *= 0x85ebca6bu;
+	H ^= H >> 16;
+	int Roll = int(H % uint32_t(Total));
+	for (const Paint& P : Paints)
+	{
+		Roll -= P.Weight;
+		if (Roll < 0)
+		{
+			Out[0] = P.R;
+			Out[1] = P.G;
+			Out[2] = P.B;
+			return P.Name;
+		}
+	}
+	Out[0] = Paints[0].R;
+	Out[1] = Paints[0].G;
+	Out[2] = Paints[0].B;
+	return Paints[0].Name;
 }
 } // namespace TorqueTraffic

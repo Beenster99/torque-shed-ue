@@ -557,7 +557,10 @@ void AddStops(const RidePlan& Plan, Rail& Out)
 					const bool Far = Out.KeepLeft ? Cross > 0.3 : Cross < -0.3;
 					const bool NearSide = Out.KeepLeft ? Cross < -0.3 : Cross > 0.3;
 					if (!Far && !NearSide) continue;
-					const double S = BackTo(Out, Sc, Dir, J.At.X, J.At.Z, Far ? 1.5 : Reach * 0.5);
+					// [178] (turning across, it waits a little back from the middle, 1.5 m plus the smoothing's reach: the line it
+					// drives starts swinging into the turn that far before the corner, and it must wait in its own lane, not with
+					// its nose in the oncoming one)
+					const double S = BackTo(Out, Sc, Dir, J.At.X, J.At.Z, Far ? 1.5 + 1.5 * SmoothM : Reach * 0.5);
 					if (std::isnan(S)) continue;
 					St.S = S;
 					// (to the near side it only indicates: nothing to cross)

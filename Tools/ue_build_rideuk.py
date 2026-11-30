@@ -2224,6 +2224,57 @@ def street_kit_material(L):
 CAR_DEST = "/Game/RideUK/Cars"
 
 
+_RIDE_CAR_PAINT = {"made": False}
+
+
+def ride_car_paint(L, i, c, metallic, roughness):
+    """[178] MI_RideCarPaint_<i>: a car's paint on M_RideCarPaint (made once per build). beenster on 177: "a number of
+    cars without colour, they're just greyish matte". The Ride UK cars' own master (Thwaite's M_FabCarPaint left as it
+    is): a clear coat over the colour (the gloss a car's lacquer has), and the colour per instance where the instance
+    says so (custom data 15-17 its paint, 18 = 1 to use it: the AI traffic's cars, ATorqueTraffic, each its own colour
+    from TorqueTraffic::CarPaint), else the instance's own Color (the car parks' and driveways' cars, which have none)."""
+    if not _RIDE_CAR_PAINT["made"] or not unreal.EditorAssetLibrary.does_asset_exist(MAT_DIR + "/M_RideCarPaint"):
+        g = L.Graph(L.new_material("M_RideCarPaint", MAT_DIR))
+        L.instanced_usage(g.m)
+        L.try_set(g.m, "shading_model", unreal.MaterialShadingModel.MSM_CLEAR_COAT)
+        own = g.node(unreal.MaterialExpressionVectorParameter, -900, parameter_name="Color",
+                     default_value=unreal.LinearColor(0.5, 0.5, 0.5, 1.0))
+        cls = getattr(unreal, "MaterialExpressionPerInstanceCustomData3Vector", None)
+        if cls is not None:
+            theirs = g.node(cls, data_index=15)
+        else:
+            parts = [g.node(unreal.MaterialExpressionPerInstanceCustomData, data_index=15 + k) for k in range(3)]
+            theirs = g.op(unreal.MaterialExpressionAppendVector, g.op(unreal.MaterialExpressionAppendVector, parts[0], parts[1]), parts[2])
+        use = g.node(unreal.MaterialExpressionPerInstanceCustomData, data_index=18, const_default_value=0.0)
+        col = g.lerp(own, theirs, use)
+        met = g.node(unreal.MaterialExpressionScalarParameter, -900, parameter_name="Metallic", default_value=0.5)
+        rough = g.node(unreal.MaterialExpressionScalarParameter, -900, parameter_name="Roughness", default_value=0.35)
+        L.mel.connect_material_property(col, "", unreal.MaterialProperty.MP_BASE_COLOR)
+        L.mel.connect_material_property(met, "", unreal.MaterialProperty.MP_METALLIC)
+        L.mel.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+        # (the coat: full, nearly mirror smooth; where this Python has no custom data pins it is 1.0 at 0.1 unconnected)
+        try:
+            L.mel.connect_material_property(g.const(1.0), "", unreal.MaterialProperty.MP_CUSTOM_DATA0)
+            L.mel.connect_material_property(g.const(0.04), "", unreal.MaterialProperty.MP_CUSTOM_DATA1)
+        except Exception:
+            pass
+        L.mel.recompile_material(g.m)
+        unreal.EditorAssetLibrary.save_loaded_asset(g.m)
+        _RIDE_CAR_PAINT["made"] = True
+    master = unreal.load_asset(MAT_DIR + "/M_RideCarPaint")
+    name = "MI_RideCarPaint_%s" % i
+    path = MAT_DIR + "/" + name
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        unreal.EditorAssetLibrary.delete_asset(path)
+    mi = L.asset_tools.create_asset(name, MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    L.mel.set_material_instance_parent(mi, master)
+    L.mel.set_material_instance_vector_parameter_value(mi, "Color", unreal.LinearColor(c[0], c[1], c[2], 1.0))
+    L.mel.set_material_instance_scalar_parameter_value(mi, "Metallic", float(metallic))
+    L.mel.set_material_instance_scalar_parameter_value(mi, "Roughness", float(roughness))
+    unreal.EditorAssetLibrary.save_loaded_asset(mi)
+    return mi
+
+
 def parked_cars(L, kind, row, add):
     """[car parks] The car parks' parked cars (World/WorldRideCarParks.cpp, PropParkedCar): the Fab cars Thwaite's
     parked cars use (Data/Buttertubs/car_swaps.json; the packs live in /Content, never committed), each copied to
@@ -2247,15 +2298,15 @@ def parked_cars(L, kind, row, add):
         return "parked cars: none of the Fab cars are in the project (car parks have none)"
     colours = row.get("colours") or cfg.get("colours") or [[0.5, 0.5, 0.5]]
     count = int(row.get("variants", 12))
-    if unreal.EditorAssetLibrary.does_asset_exist(L.MAT_DIR + "/M_FabCarPaint"):
-        L.fab_car_paint.made = True   # (Thwaite's master kept: its own instances point at it)
     sme = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
     made = 0
     flagged, reflagged = set(), []
     for n in range(count):
         mesh, md = models[n % len(models)]
-        colour = colours[(n * 5 + n // len(models)) % len(colours)]
-        paint = L.fab_car_paint("Park_%d" % n, colour, cfg.get("metallic", 0.6), cfg.get("roughness", 0.32))
+        # ([178] (n * 5 + ...) % 10 only ever picked colours 0, 5, 1, 6 and 2, 7: three silvers and three beiges in
+        # twelve, beenster's "greyish matte" cars. Now every colour in turn, the models going round beside them.)
+        colour = colours[n % len(colours)]
+        paint = ride_car_paint(L, "Park_%d" % n, colour, row.get("metallic", 0.5), row.get("roughness", 0.35))
         path = "%s/SM_ParkedCar_%d" % (CAR_DEST, n)
         if unreal.EditorAssetLibrary.does_asset_exist(path):
             unreal.EditorAssetLibrary.delete_asset(path)

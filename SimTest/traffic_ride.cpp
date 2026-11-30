@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <chrono>
+#define _USE_MATH_DEFINES
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -55,13 +56,28 @@ int TrafficRide(const RidePlan& Plan)
 		Kinds[0], Kinds[1], Kinds[2], Kinds[3], Kinds[4], Turns, Kinds[5], Kinds[6]);
 	int Notes = 0;
 	T.Checks.Note = [&](const char* What, const Vehicle& A, const Vehicle& B) {
-		if (++Notes > 12) return;
+		if (++Notes > 12 && std::string(What) != "crash") return;   // (every crash shown, though: they matter most)
 		const VehicleView Va = T.ViewOf(A), Vb = T.ViewOf(B);
 		const Rail* Ra = T.RailOf(A.Rail);
 		const Rail* Rb = T.RailOf(B.Rail);
 		std::printf("traffic:   %s: %u %s rail %d%s S %.0f dir %d v %.1f pend %u at (%.1f, %.1f) | %u %s rail %d%s S %.0f dir %d v %.1f pend %u at (%.1f, %.1f)\n", What,
 			A.Id, KindName(A.Kind), A.Rail, Ra && Ra->Feeder ? "f" : "", A.S, A.Dir, A.V, A.Pending, Va.X, Va.Z, B.Id, KindName(B.Kind), B.Rail, Rb && Rb->Feeder ? "f" : "", B.S,
 			B.Dir, B.V, B.Pending, Vb.X, Vb.Z);
+		if (std::getenv("TDBG"))
+			for (const Vehicle* Vx : {&A, &B})
+				if (const Rail* Rx = T.RailOf(Vx->Rail))
+				{
+					const Rail::Sample L = Rx->At(Vx->S, true), Sm = Rx->At(Vx->S);
+					std::printf("DBG   rail %d S %.1f..%.1f: at S %.1f laid (%.2f, %.2f) smooth (%.2f, %.2f) moved %.2f; head laid %.3f,%.3f smooth %.3f,%.3f half %.2f oneway %d junction %d\n",
+						Rx->Id, Rx->SMin(), Rx->SMax(), Vx->S, L.X, L.Z, Sm.X, Sm.Z, std::hypot(L.X - Sm.X, L.Z - Sm.Z), L.Fx, L.Fz, Sm.Fx, Sm.Fz, Sm.Half, int(Sm.OneWay), int(Sm.Junction));
+					if (std::getenv("TDBG_PTS"))
+						for (const RailPoint& Pt : Rx->Pts)
+							if (std::fabs(Pt.S - Vx->S) < 40.0) std::printf("DBG     pt S %.1f (%.2f, %.2f) half %.2f junction %d\n", Pt.S, Pt.X, Pt.Z, Pt.Half, int(Pt.Junction));
+					for (const RailStop& Sx : Rx->Stops)
+						if (std::fabs(Sx.S - Vx->S) < 60.0)
+							std::printf("DBG     stop S %.1f dir %d kind %d at (%.1f, %.1f) clear %.1f junction %u turn %d; cleared %.1f\n", Sx.S, Sx.Dir, int(Sx.Kind), Sx.X, Sx.Z, Sx.Clear,
+								Sx.Junction, Sx.Turn, Vx->ClearedS);
+				}
 	};
 	std::vector<Rider> Riders(1);
 	Riders[0].Id = 1;
@@ -71,6 +87,10 @@ int TrafficRide(const RidePlan& Plan)
 	const bool bStand = std::getenv("WORLD_RIDE_TRAFFIC_STAND") && std::string(std::getenv("WORLD_RIDE_TRAFFIC_STAND")) != "0";
 	double StoodAt = R.SMin(), StandFor = 0.0;
 	std::vector<uint32_t> Buses;
+	std::vector<VehicleView> LastViews;
+	std::vector<std::pair<uint32_t, double>> LastRate, NewRate;
+	std::vector<double> Jolts;
+	double Sideways = 0.0;
 	int Steps = 0, FeedersMade = 0, OnFeeders = 0, FeederStops = 0, DualHalves = 0;
 	double FedAt = -1e9, FeedMs = 0.0;
 	const double Dt = 0.1;
@@ -134,6 +154,51 @@ int TrafficRide(const RidePlan& Plan)
 		Tm += Dt;
 		Watch.Look(T, Dt, Tm);
 		MostOut = std::max(MostOut, double(T.Vehicles().size()));
+		// [178] (beenster: "the AI have a tendency to 'jolt' around a corner, turning a small amount instantly") How
+		// smoothly each one turns: its turn rate's sudden changes from one step to the next (deg/s per step), and how far
+		// its drawn place jumps sideways off where its last step's heading would have put it.
+		{
+			std::vector<VehicleView> Now;
+			T.Views(Now);
+			for (const VehicleView& Vv : Now)
+			{
+				auto It = std::find_if(LastViews.begin(), LastViews.end(), [&Vv](const VehicleView& L) { return L.Id == Vv.Id; });
+				if (It == LastViews.end() || Vv.V < 2.0) continue;
+				double Turn = Vv.Yaw - It->Yaw;
+				while (Turn > M_PI) Turn -= 2.0 * M_PI;
+				while (Turn < -M_PI) Turn += 2.0 * M_PI;
+				const double Rate = Turn / Dt * 180.0 / M_PI;
+				for (const auto& Lr : LastRate)
+					if (Lr.first == Vv.Id)
+					{
+						const double Jolt = std::fabs(Rate - Lr.second);
+						Jolts.push_back(Jolt);
+						if (Jolt > 150.0 && std::getenv("TDBG"))
+							if (const Vehicle* Vh = T.Find(Vv.Id))
+							{
+								const Rail* Vr = T.RailOf(Vh->Rail);
+								size_t K = 0;
+								if (Vr) while (K + 1 < Vr->Pts.size() && Vr->Pts[K + 1].S < Vh->S) ++K;
+								std::printf("DBG jolt %.0f %s rail %d%s S %.1f v %.1f shift %.2f out %d kerb %d seg %.2f m (pt %zu of %zu)\n", Jolt, KindName(Vh->Kind),
+									Vh->Rail, Vr && Vr->Feeder ? "f" : "", Vh->S, Vh->V, Vh->Shift, int(Vh->Out), int(Vh->Kerb),
+									Vr && K + 1 < Vr->Pts.size() ? Vr->Pts[K + 1].S - Vr->Pts[K].S : -1.0, K, Vr ? Vr->Pts.size() : 0);
+							}
+					}
+				NewRate.emplace_back(Vv.Id, Rate);
+				// (sideways off its last heading's line: how much it steps across)
+				const double Dx = Vv.X - It->X, Dz = Vv.Z - It->Z;
+				const double Side = std::fabs(-Dx * std::sin(It->Yaw) + Dz * std::cos(It->Yaw)) - std::fabs(Turn) * std::hypot(Dx, Dz);
+				if (Side > 0.15 && std::getenv("TDBG"))
+					if (const Vehicle* Vh = T.Find(Vv.Id))
+						if (const Rail* Vr = T.RailOf(Vh->Rail))
+							std::printf("DBG side %.2f %s S %.1f v %.1f shift %.2f half %.2f -> %.2f oneway %d kerb %d\n", Side, KindName(Vh->Kind), Vh->S, Vh->V, Vh->Shift,
+								Vr->At(Vh->S - Vh->Dir * Vh->V * Dt).Half, Vr->At(Vh->S).Half, int(Vr->At(Vh->S).OneWay), int(Vh->Kerb));
+				Sideways = std::max(Sideways, Side);
+			}
+			LastViews = Now;
+			LastRate.swap(NewRate);
+			NewRate.clear();
+		}
 		for (const Vehicle& Ve : T.Vehicles())
 			if (const Rail* Vr = T.RailOf(Ve.Rail)) OnFeeders += Vr->Feeder ? 1 : 0;
 		SumOut += double(T.Vehicles().size());
@@ -152,6 +217,14 @@ int TrafficRide(const RidePlan& Plan)
 	std::printf("traffic: %d of the side roads' rails are mostly one way (a dual's other half, or one-way streets)\n", DualHalves);
 	std::printf("traffic: single track: pulled over %d times, squeezed %d steps (worst %.2f m short)\n", C.PulledOver, C.Squeezed, C.WorstSqueeze);
 	Fails += Watch.Report(T);
+	if (!Jolts.empty())
+	{
+		std::sort(Jolts.begin(), Jolts.end());
+		const double P99 = Jolts[size_t(double(Jolts.size() - 1) * 0.99)], P999 = Jolts[size_t(double(Jolts.size() - 1) * 0.999)];
+		std::printf("traffic: smooth turning: turn rate's change from step to step %.1f deg/s (99%%), %.1f (99.9%%), worst %.1f; sideways step worst %.3f m\n",
+			P99, P999, Jolts.back(), Sideways);
+		Fails += P999 > 25.0 || Sideways > 0.15;
+	}
 	std::printf("traffic: towns: %d buses out, called at stops %d times\n", int(Buses.size()), C.BusCalls);
 	Fails += C.WorstSqueeze > 0.3;
 	// [178] The robot rider (TorqueBikePawn's -TorqueAutoRide) on its own side, round the roundabouts: a bike as a point

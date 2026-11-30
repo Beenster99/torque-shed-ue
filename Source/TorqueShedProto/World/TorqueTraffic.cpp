@@ -530,7 +530,7 @@ void ATorqueTraffic::Draw(float Dt)
 	TMap<int32, TArray<float>> WantData;   // (15 per instance: M_RideTraffic's per-instance data, traffic.json custom_data)
 	struct FBeam { double Dist; FVector At; FVector Fwd; };
 	TArray<FBeam> Lit;
-	static constexpr int32 Floats = 15;
+	static constexpr int32 Floats = 19;   // ([178] 15-18: a Fab car's own paint, M_RideCarPaint)
 	auto Put = [&Want, &WantData](int32 Key, const FTransform& At, const float* Data)
 	{
 		Want.FindOrAdd(Key).Add(At);
@@ -621,7 +621,15 @@ void ATorqueTraffic::Draw(float Dt)
 			}
 			continue;
 		}
-		// A car: the Fab cars the car parks use.
+		// A car: the Fab cars the car parks use, each in its own paint ([178] M_RideCarPaint reads 15-18).
+		{
+			float Rgb[3];
+			TorqueTraffic::CarPaint(V.Id, Rgb);
+			Data[15] = Rgb[0];
+			Data[16] = Rgb[1];
+			Data[17] = Rgb[2];
+			Data[18] = 1.0f;
+		}
 		double Pitch = 0.0;
 		Spot = Placed(V.X, V.Y, V.Z, V.Yaw, Dist, Pitch);
 		V.Y = Spot.Z / 100.0;
@@ -659,7 +667,7 @@ void ATorqueTraffic::Draw(float Dt)
 			C->SetGenerateOverlapEvents(false);
 			C->SetCanEverAffectNavigation(false);
 			C->SetCastShadow((W.Key & 1) != 0);
-			C->NumCustomDataFloats = 15;   // (stage 5's lamps and liveries: Traffic/traffic.json)
+			C->NumCustomDataFloats = Floats;   // (stage 5's lamps and liveries: Traffic/traffic.json; [178] a car's paint)
 			C->SetUsingAbsoluteLocation(true);
 			C->SetUsingAbsoluteRotation(true);
 			C->SetUsingAbsoluteScale(true);
