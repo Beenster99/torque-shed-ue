@@ -338,9 +338,11 @@ if(MSVC)
   target_compile_options(traffic_test PRIVATE /W4)
 else()
   target_compile_options(traffic_test PRIVATE -Wall -Wextra -Wshadow -Werror=shadow -Wconversion -Wno-sign-conversion)
+endif()
+
 # [AI traffic, stage 6] The AI bikers' riding: overtaking, filtering, never riding with the player, nods and waves.
-set(TRAFFIC ${CMAKE_CURRENT_SOURCE_DIR}/../Source/TorqueShedProto/Traffic)
-add_executable(biker_test biker_test.cpp ${TRAFFIC}/BikerBrain.cpp)
+add_executable(biker_test biker_test.cpp ${TRAFFIC}/BikerBrain.cpp ${TRAFFIC}/TrafficCore.cpp)
+target_include_directories(biker_test PRIVATE ${TRAFFIC})
 if(MSVC)
   target_compile_options(biker_test PRIVATE /W4)
 else()
