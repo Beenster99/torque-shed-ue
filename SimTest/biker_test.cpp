@@ -8,6 +8,10 @@
 //
 //   cmake -S SimTest -B build && cmake --build build --target biker_test && build/biker_test
 #include "../Source/TorqueShedProto/Traffic/BikerBrain.h"
+#include "../Source/TorqueShedProto/Traffic/TrafficCore.h"
+
+#include <cstdlib>
+#include <map>
 
 #include <cmath>
 #include <cstdio>
@@ -394,6 +398,88 @@ int main()
 			if (std::fabs(R.Pace * 26.8 - 26.0) < 0.1 * 26.0) ++Clash;
 		}
 		Check(Clash == 0, "none is made at the player's pace (" + std::to_string(Clash) + ")");
+	}
+
+	{
+		std::printf("18. In the traffic stream: a winding B road, busy, the player riding it at 40 mph\n");
+		using namespace TorqueTraffic;
+		Stream T;
+		T.SeedRng = 11;
+		T.Set.On = true;
+		T.Set.Bikers = true;
+		T.Set.Amount = 1.0;
+		T.Set.Speed = 0.6;
+		Rail Ra;
+		double X = 0.0, Z = 0.0, Hd = 0.0;
+		for (double S = 0.0; S <= 20000.0; S += 4.0)
+		{
+			RailPoint P;
+			P.X = X;
+			P.Z = Z;
+			P.Half = 3.1;
+			P.Limit = 26.8;
+			Ra.Pts.push_back(P);
+			const double K = std::fmod(S, 1800.0) > 1700.0 ? 0.02 : 0.0015 * std::sin(S / 400.0);
+			Hd += K * 4.0;
+			X += 4.0 * std::cos(Hd);
+			Z += 4.0 * std::sin(Hd);
+		}
+		Ra.Measure(0.0);
+		const int RailId = T.AddRail(std::move(Ra)).Id;
+		const Rail* R = T.RailOf(RailId);
+		Bikers::Install(T);
+		std::vector<TorqueTraffic::Rider> Riders(1);
+		Riders[0].Id = 1;
+		T.SetRiderRail(1, RailId);
+		double PS = 1500.0, PV = 17.9;
+		const double Dt = 1.0 / 30.0;
+		std::map<uint32_t, double> Alongside;
+		std::map<uint32_t, int> Gestures;
+		std::map<uint32_t, uint8_t> LastAux;
+		int BikersSeen = 0, Out = 0;
+		std::map<uint32_t, bool> Known;
+		for (double Tm = 0.0; Tm < 1000.0; Tm += Dt)
+		{
+			PS += PV * Dt;
+			const Rail::Sample At = R->At(PS);
+			const double Left = At.Half * 0.45;
+			Riders[0].X = At.X + At.Fz * Left;
+			Riders[0].Z = At.Z - At.Fx * Left;
+			Riders[0].Vx = At.Fx * PV;
+			Riders[0].Vz = At.Fz * PV;
+			T.Step(Dt, Riders);
+			for (const Vehicle& V : T.Vehicles())
+			{
+				if (V.Kind != EKind::Biker) continue;
+				if (!Known[V.Id]) { Known[V.Id] = true; ++BikersSeen; }
+				if (V.Out) ++Out;
+				if (std::getenv("BIKER_DEBUG") && std::fmod(Tm, 5.0) < Dt)
+				{
+					BrainIn In;
+					if (T.Look(V.Id, In))
+					{
+						double Lead = 1e9, LeadV = 0.0;
+						for (const Near& N : In.Same) if (N.Along > 0.0 && N.Along < Lead) { Lead = N.Along; LeadV = N.V; }
+						std::printf("  t %.0f biker %u dir %d S %.0f V %.1f pace %.2f sight %.0f lane %.1f road %.1f junction %d bend %.1f lead %.0f at %.1f, %d oncoming\n",
+							Tm, V.Id, V.Dir, V.S, V.V, V.Pace, In.SightClear, In.LaneHalf, In.RoadHalf, In.Junction ? 1 : 0, In.BendSpeed, Lead, LeadV, int(In.Oncoming.size()));
+					}
+				}
+				if (V.Dir == 1 && std::fabs(V.S - PS) < 30.0 && std::fabs(V.V - PV) < 2.0) Alongside[V.Id] += Dt;
+				if (Bikers::AuxCount(V.Aux) != Bikers::AuxCount(LastAux[V.Id])) ++Gestures[V.Id];
+				LastAux[V.Id] = V.Aux;
+			}
+		}
+		double Worst = 0.0;
+		int Greeters = 0;
+		for (const auto& A : Alongside) Worst = std::max(Worst, A.second);
+		for (const auto& G : Gestures) Greeters += G.second > 0 ? 1 : 0;
+		std::printf("    %d bikers came by, %d greeted the player, out overtaking %.0f s in all; overlaps %d, off lane %d\n",
+			BikersSeen, Greeters, Out * Dt, T.Checks.Overlaps, T.Checks.OffLane);
+		Check(BikersSeen >= 4, "bikers on the road (" + std::to_string(BikersSeen) + ")");
+		Check(Greeters >= BikersSeen / 3, "most nod or wave at the player (" + std::to_string(Greeters) + ")");
+		Check(Out > 0, "they overtake");
+		Check(Worst < 15.0, "none rides along with the player (longest " + std::to_string(Worst) + " s)");
+		Check(T.Checks.Overlaps == 0, "nothing overlaps (" + std::to_string(T.Checks.Overlaps) + ")");
 	}
 
 	std::printf("%s (%d failures)\n", Failures ? "FAILED" : "all passed", Failures);

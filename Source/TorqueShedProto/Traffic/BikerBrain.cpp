@@ -1,8 +1,11 @@
 // [AI traffic, stage 6] The AI bikers' riding. See BikerBrain.h.
 #include "BikerBrain.h"
+#include "TrafficCore.h"
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <unordered_map>
 
 namespace TorqueTraffic
 {
@@ -136,6 +139,12 @@ Rider MakeRider(uint64_t Seed, double SpeedBias, double Limit, double PlayerPace
 	R.PassAccel = 4.5 + 2.5 * R.Boldness;
 	R.Brake = 5.5 + 1.5 * Uniform(X);
 	R.RidePos = 0.35 + 0.4 * Uniform(X);
+	KeepClearOf(R, X, Limit, PlayerPace);
+	return R;
+}
+
+void KeepClearOf(Rider& R, uint64_t& X, double Limit, double PlayerPace)
+{
 	// (never made at a player's pace: at least 12% either side of it, so it passes or falls behind and never rides
 	// alongside; bikers mostly come past, so a clash goes quicker two times in three)
 	if (PlayerPace > 1.0 && Limit > 1.0)
@@ -144,8 +153,7 @@ Rider MakeRider(uint64_t Seed, double SpeedBias, double Limit, double PlayerPace
 		if (std::fabs(R.Pace - Their) < 0.12 * Their)
 			R.Pace = Uniform(X) < 0.67 ? Their * 1.14 : Their * 0.86;
 	}
-	R.Pace = Clamp(R.Pace, 0.7, 1.45);
-	return R;
+	R.Pace = Clamp(R.Pace, 0.7, 1.32);
 }
 
 PassPlan PassNeeds(const Rider& R, double Speed, double Gap, double QueueLength, double QueueSpeed, double Limit)
@@ -540,6 +548,153 @@ Out Step(const Rider& R, State& S, const Road& Rd, const std::vector<Other>& Nea
 	O.Speed = S.Speed;
 	O.Across = S.Across;
 	return O;
+}
+
+// --- In the traffic stream -------------------------------------------------------------------------------------------
+
+namespace
+{
+OtherKind KindOf(EKind K)
+{
+	switch (K)
+	{
+	case EKind::Biker: return OtherKind::Bike;
+	case EKind::Tractor: return OtherKind::Tractor;
+	case EKind::VanSmall: case EKind::VanPanel: case EKind::VanLuton: return OtherKind::Van;
+	case EKind::LorryRigid: case EKind::Artic: case EKind::Coach: case EKind::BusSingle: case EKind::BusDouble: return OtherKind::Heavy;
+	default: return OtherKind::Car;
+	}
+}
+
+struct Entry
+{
+	Rider R;
+	State S;
+	uint64_t Seen = 0;
+	double NoPass = 1e9;      // m to the next junction mouth or one-way change ahead (refreshed every Recheck s)
+	double Recheck = 0.0;
+	uint8_t Count = 0;        // gestures begun (Aux's top six bits)
+	bool bCleared = false;    // its pace set clear of the player's it's near
+};
+
+struct Brains
+{
+	std::unordered_map<uint32_t, Entry> Of;
+	uint64_t Calls = 0;
+	std::vector<Other> Near;   // (reused)
+};
+}
+
+void Install(Stream& Traffic)
+{
+	std::shared_ptr<Brains> B = std::make_shared<Brains>();
+	Traffic.SetBrain(EKind::Biker, [B](const BrainIn& In, BrainOut& Out)
+	{
+		const Vehicle* Me = In.Me;
+		if (!Me || !In.Road) return;
+		++B->Calls;
+		const double MyLength = SpecOf(EKind::Biker).Length;
+		auto Found = B->Of.find(Me->Id);
+		if (Found == B->Of.end())
+		{
+			// (a new biker: its traits from its id; its pace from the stream's (the driver speed slider's spread), a
+			// touch quicker, and clear of any player's it was made near)
+			Entry E;
+			uint64_t Seed = 0x51ED270B27F1A3C5ull ^ (uint64_t(Me->Id) * 0x9E3779B97F4A7C15ull);
+			E.R = MakeRider(Seed, 0.0, In.Limit, 0.0);
+			E.R.Pace = Me->Pace * 1.03;
+			double PlayerV = 0.0;
+			for (const Near& N : In.Same)
+				if (N.Player && std::fabs(N.Along) < 300.0) PlayerV = std::max(PlayerV, std::fabs(N.V));
+			KeepClearOf(E.R, Seed, In.Limit, PlayerV);
+			// (as hard as the stream will let a biker accelerate and brake, so its plans hold)
+			const KindSpec& Sp = SpecOf(EKind::Biker);
+			E.R.Accel = std::min(E.R.Accel, Sp.Accel);
+			E.R.PassAccel = std::min(E.R.PassAccel, Sp.Accel);
+			E.R.Brake = std::min(E.R.Brake, Sp.Brake * 1.6);
+			E.S.Across = Me->Shift;
+			Found = B->Of.emplace(Me->Id, E).first;
+		}
+		Entry& E = Found->second;
+		E.Seen = B->Calls;
+		// (a player met going its way at much its own pace: its pace moved clear of theirs, once while they're near)
+		{
+			double PlayerV = -1.0;
+			for (const TorqueTraffic::Near& N : In.Same)
+				if (N.Player && N.Dir > 0 && std::fabs(N.Along) < 200.0) PlayerV = std::max(PlayerV, N.V);
+			if (PlayerV > 1.0 && !E.bCleared)
+			{
+				uint64_t X = E.S.Rng ? E.S.Rng : E.R.Seed;
+				KeepClearOf(E.R, X, In.Limit, PlayerV);
+				E.S.Rng = X;
+				E.bCleared = true;
+			}
+			else if (PlayerV < 0.0)
+				E.bCleared = false;
+		}
+		E.S.Speed = Me->V;
+		E.S.Across = Me->Shift;
+
+		const Rail::Sample At = In.Road->At(Me->S);
+		Road Rd;
+		Rd.Limit = In.Limit;
+		Rd.LaneWidth = 2.0 * In.LaneHalf;
+		Rd.bOneWay = At.OneWay != 0;
+		Rd.OtherLaneWidth = std::max(0.0, 2.0 * (In.RoadHalf - In.LaneHalf));
+		if (In.RoadHalf < 2.3 && !Rd.bOneWay) Rd.OtherLaneWidth = 0.0;   // (a single-track lane: no overtaking)
+		Rd.SightClear = In.SightClear;
+		Rd.BendSpeed = In.BendSpeed;
+		Rd.BendAhead = 0.0;   // (the stream's BendSpeed is already what can be ridden now)
+		Rd.bTown = At.Busy > 0.5;
+		// (the next junction mouth or change of one-way along its way, looked for every 0.3 s)
+		E.Recheck -= In.Dt;
+		if (E.Recheck <= 0.0)
+		{
+			E.Recheck = 0.3;
+			E.NoPass = 1e9;
+			for (double D = 0.0; D <= 300.0; D += 10.0)
+			{
+				const double S = Me->S + Me->Dir * D;
+				if (S < In.Road->SMin() || S > In.Road->SMax()) { E.NoPass = D; break; }
+				const Rail::Sample A = In.Road->At(S);
+				if (A.Junction || A.OneWay != At.OneWay) { E.NoPass = D; break; }
+			}
+		}
+		Rd.NoPassAhead = In.Junction ? 0.0 : E.NoPass;
+
+		std::vector<Other>& Near = B->Near;
+		Near.clear();
+		const double Lanes = 0.5 * (Rd.LaneWidth + (Rd.OtherLaneWidth > 0.0 ? Rd.OtherLaneWidth : Rd.LaneWidth));
+		auto Add = [&](const TorqueTraffic::Near& N)
+		{
+			Other O;
+			O.Kind = N.Player ? OtherKind::Player : KindOf(N.Kind);
+			O.Length = N.Length;
+			O.Width = N.Player ? 0.9 : 2.0 * SpecOf(N.Kind).HalfWidth;
+			O.Ahead = N.Along - 0.5 * (N.Length + MyLength);
+			O.Speed = N.V;
+			O.bSameWay = N.Dir > 0;
+			// (across from its lane's centre: a rider's is given so; a vehicle's own Shift is off its own lane's centre)
+			O.Across = N.Player ? N.Shift : (O.bSameWay ? N.Shift : Lanes - N.Shift);
+			O.PlayerId = N.Player ? N.RiderId : -1;
+			Near.push_back(O);
+		};
+		for (const TorqueTraffic::Near& N : In.Same) Add(N);
+		for (const TorqueTraffic::Near& N : In.Oncoming) Add(N);
+
+		const Bikers::Out O = Step(E.R, E.S, Rd, Near, In.Dt);
+		Out.TargetV = O.Speed;
+		Out.TargetShift = O.Across;
+		Out.Overtaking = O.bOutOfLane;
+		Out.Ind = O.bIndicateOut ? 1 : (O.bIndicateIn ? -1 : 0);
+		if (O.StartGesture != Gesture::None) E.Count = uint8_t((E.Count + 1) & 63);
+		Out.Aux = uint8_t(uint8_t(E.S.G) | uint8_t(E.Count << 2));
+
+		// (the bikers long gone are forgotten: every so often, those not driven for a while)
+		if (B->Of.size() > 48 && (B->Calls & 255) == 0)
+			for (auto It = B->Of.begin(); It != B->Of.end();)
+				It = B->Calls - It->second.Seen > 4000 ? B->Of.erase(It) : std::next(It);
+	});
 }
 }
 }

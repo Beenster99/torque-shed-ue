@@ -29,6 +29,7 @@
 
 namespace TorqueTraffic
 {
+class Stream;
 namespace Bikers
 {
 // What a vehicle near the biker is.
@@ -144,5 +145,14 @@ bool CanFilter(const Road& Rd, double Width, bool bOncomingNear);
 
 // How far apart (m) a rider and a biker must be before they count as having met again (gestures reset).
 constexpr double MeetResetM = 160.0;
+
+// A rider's pace moved clear of a player's (at least 12% either side), so it never rides alongside them.
+void KeepClearOf(Rider& R, uint64_t& Rng, double Limit, double PlayerPace);
+
+// Puts this brain in charge of the stream's bikers (EKind::Biker): each keeps its own State, and the gesture under way
+// goes out in the vehicle's Aux (AuxGesture / AuxCount read it back), so co-op clients and the drawing see the same nod.
+void Install(Stream& S);
+inline Gesture AuxGesture(uint8_t Aux) { return Gesture(Aux & 3u); }
+inline int AuxCount(uint8_t Aux) { return int(Aux >> 2); }
 }
 }
