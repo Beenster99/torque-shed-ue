@@ -79,7 +79,7 @@ struct RailPoint
 // a greater road, a traffic light (the world's own cycle, so a car stops on the red the rider sees), a roundabout's
 // entry (giving way to the ring), or the middle of a junction where it turns right off the through road across the
 // oncoming lane. Vehicles on the through road never stop.
-enum class EStop : uint8_t { GiveWay, Lights, Ring, TurnAcross };
+enum class EStop : uint8_t { GiveWay, Lights, Ring, TurnAcross, Signal };   // (Signal: no stop, it only indicates: a left turn off the through road)
 struct RailStop
 {
 	double S = 0.0;            // the stop line along the rail (the vehicle's front stops at it)
@@ -90,6 +90,7 @@ struct RailStop
 	double Start = 0.0;        // a light: the second its cycle starts at (SignalCycle: red the first 55%, green to 95%)
 	uint32_t Junction = 0;     // which junction (the same number on every rail through it: a vehicle waiting at one of
 	                           // its lines doesn't hold up the others)
+	int Turn = 0;              // where the rail goes on from it: -1 turns left, +1 right, 0 straight on (its indicator)
 };
 constexpr double SignalCycle = 60.0;   // (TorqueWorld::RidePlan::SignalCycle)
 
@@ -155,7 +156,7 @@ struct Vehicle
 	bool Overtaking = false;
 	// [stage 4] the junction it is giving way at (0 none), how long it has stood at the line, the stop it was let through
 	uint32_t Pending = 0;
-	double WaitT = 0.0, ClearedS = NaN;
+	double WaitT = 0.0, ClearedS = NaN, IndUntil = NaN;
 };
 
 // Where a vehicle is drawn: its middle on the road, its heading, how it leans (bikers), what it is doing.

@@ -39,9 +39,14 @@ int TrafficRide(const RidePlan& Plan)
 	std::printf("traffic: the ride's rail %.1f km, %d points (%d one way, %d in junctions, %d built up)\n", (R.SMax() - R.SMin()) / 1000.0, int(R.Pts.size()), OneWay,
 		Junction, Busy);
 	// [stage 4] its stops
-	int Kinds[4] = {0, 0, 0, 0};
-	for (const RailStop& St : R.Stops) ++Kinds[int(St.Kind)];
-	std::printf("traffic: the ride's rail's stops: %d give way, %d lights, %d roundabout entries, %d right turns across\n", Kinds[0], Kinds[1], Kinds[2], Kinds[3]);
+	int Kinds[5] = {0, 0, 0, 0, 0}, Turns = 0;
+	for (const RailStop& St : R.Stops)
+	{
+		++Kinds[int(St.Kind)];
+		Turns += St.Turn != 0;
+	}
+	std::printf("traffic: the ride's rail's stops: %d give way, %d lights, %d roundabout entries, %d right turns across, %d left turns off (%d indicated)\n", Kinds[0],
+		Kinds[1], Kinds[2], Kinds[3], Kinds[4], Turns);
 	int Notes = 0;
 	T.Checks.Note = [&](const char* What, const Vehicle& A, const Vehicle& B) {
 		if (++Notes > 12) return;

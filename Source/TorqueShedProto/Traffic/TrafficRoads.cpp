@@ -328,6 +328,18 @@ double BackTo(const Rail& R, double S, int Dir, double X, double Z, double Dist)
 	return NaN;
 }
 
+// Which way the rail turns past S going Dir (over Ahead m): -1 left, +1 right, 0 on about straight.
+int TurnOf(const Rail& R, double S, int Dir, double Ahead)
+{
+	const double S2 = std::max(R.SMin(), std::min(R.SMax(), S + Dir * Ahead));
+	const Rail::Sample A = R.At(S), B = R.At(S2);
+	const double Ax = A.Fx * Dir, Az = A.Fz * Dir, Bx = B.Fx * Dir, Bz = B.Fz * Dir;
+	const double Cross = Ax * Bz - Az * Bx;   // (+ a right turn: x east, z south)
+	const double Dot = Ax * Bx + Az * Bz;
+	if (Dot > std::cos(0.6)) return 0;
+	return Cross > 0.0 ? 1 : -1;
+}
+
 void AddStops(const RidePlan& Plan, Rail& Out)
 {
 	const TorqueWorld::Region& G = Plan.Area.Roads;
@@ -416,6 +428,7 @@ void AddStops(const RidePlan& Plan, Rail& Out)
 				St.Z = Centre.Z;
 				St.Start = std::fmod(Start + (std::fabs(Gx) > std::fabs(Gz) ? SignalCycle * 0.5 : 0.0), SignalCycle);
 				St.Junction = Key;
+				St.Turn = TurnOf(Out, S, Dir, Stop * 2.0 + 10.0);
 				Out.Stops.push_back(St);
 				Any = true;
 			}
@@ -502,6 +515,11 @@ void AddStops(const RidePlan& Plan, Rail& Out)
 				St.Z = J.At.Z;
 				St.Clear = std::max(5.0, J.Span * 0.5 + 3.0) + MajorHalf * 0.5;
 				St.Junction = Key;
+				{
+					const P2 Go(-Ain.X, -Ain.Z);
+					const double Cr = Go.X * Aout.Z - Go.Z * Aout.X;   // (+ a right turn: x east, z south)
+					St.Turn = Go.X * Aout.X + Go.Z * Aout.Z > std::cos(0.6) ? 0 : (Cr > 0.0 ? 1 : -1);
+				}
 				if (!InThrough || !AnyThrough)
 				{
 					// From a lesser road (or one where none is greater): its give-way line at the through road's edge.
@@ -516,11 +534,13 @@ void AddStops(const RidePlan& Plan, Rail& Out)
 					const P2 Go(-Ain.X, -Ain.Z);
 					const double Cross = Go.X * Aout.Z - Go.Z * Aout.X;   // (+ a right turn: x east, z south)
 					const bool Far = Out.KeepLeft ? Cross > 0.3 : Cross < -0.3;
-					if (!Far) continue;
-					const double S = BackTo(Out, Sc, Dir, J.At.X, J.At.Z, 1.5);
+					const bool NearSide = Out.KeepLeft ? Cross < -0.3 : Cross > 0.3;
+					if (!Far && !NearSide) continue;
+					const double S = BackTo(Out, Sc, Dir, J.At.X, J.At.Z, Far ? 1.5 : Reach * 0.5);
 					if (std::isnan(S)) continue;
 					St.S = S;
-					St.Kind = EStop::TurnAcross;
+					// (to the near side it only indicates: nothing to cross)
+					St.Kind = Far ? EStop::TurnAcross : EStop::Signal;
 				}
 				else
 					continue;

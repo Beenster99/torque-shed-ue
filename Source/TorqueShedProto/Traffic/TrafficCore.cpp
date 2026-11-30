@@ -27,15 +27,15 @@ const KindSpec Specs[size_t(EKind::Count)] = {
 	{1.03, 3.2, 3.2, 2.2, 70.0, 4.70, 0.92, 1.45, 18, 20, false},   // Saloon
 	{1.00, 3.1, 3.1, 2.0, 60.0, 4.80, 0.92, 1.50, 13, 15, false},   // Estate
 	{1.00, 2.9, 3.1, 2.0, 60.0, 4.60, 0.95, 1.70, 15, 15, false},   // Suv
-	{0.97, 2.8, 3.0, 1.9, 40.0, 4.30, 0.90, 1.85, 6, 5, false},     // VanSmall
-	{0.95, 2.7, 2.8, 1.7, 30.0, 5.50, 1.00, 2.40, 8, 9, false},     // VanPanel
-	{0.90, 2.4, 2.6, 1.4, 22.0, 6.50, 1.10, 3.20, 3, 4, true},      // VanLuton
-	{0.78, 2.0, 2.2, 0.9, 8.0, 8.60, 1.25, 3.80, 3, 6, true},       // LorryRigid
-	{0.78, 1.8, 2.0, 0.8, 7.0, 16.5, 1.27, 4.00, 1, 5, true},       // Artic
-	{0.80, 2.0, 2.2, 1.0, 11.0, 12.2, 1.27, 3.60, 2, 4, true},      // Coach
-	{0.75, 2.0, 2.2, 1.0, 11.0, 11.5, 1.27, 3.10, 6, 2, true},      // BusSingle
-	{0.72, 1.8, 2.2, 0.9, 10.0, 10.5, 1.27, 4.40, 3, 0, true},      // BusDouble
-	{0.55, 1.6, 2.4, 0.9, 9.0, 7.50, 1.25, 3.00, 0, 3, true},       // Tractor (with its trailer)
+	{0.97, 2.8, 3.0, 1.9, 40.0, 4.72, 0.92, 1.90, 6, 5, false},     // VanSmall (stage 5's sizes: traffic.json)
+	{0.95, 2.7, 2.8, 1.7, 30.0, 5.75, 1.00, 2.51, 8, 9, false},     // VanPanel
+	{0.90, 2.4, 2.6, 1.4, 22.0, 6.82, 1.08, 3.31, 3, 4, true},      // VanLuton
+	{0.78, 2.0, 2.2, 0.9, 8.0, 10.31, 1.275, 4.01, 3, 6, true},     // LorryRigid
+	{0.78, 1.8, 2.0, 0.8, 7.0, 17.21, 1.275, 4.30, 1, 5, true},     // Artic (unit and trailer)
+	{0.80, 2.0, 2.2, 1.0, 11.0, 12.79, 1.275, 3.55, 2, 4, true},    // Coach
+	{0.75, 2.0, 2.2, 1.0, 11.0, 11.39, 1.275, 3.31, 6, 2, true},    // BusSingle
+	{0.72, 1.8, 2.2, 0.9, 10.0, 11.19, 1.275, 4.30, 3, 0, true},    // BusDouble
+	{0.55, 1.6, 2.4, 0.9, 9.0, 12.50, 1.225, 3.62, 0, 3, true},     // Tractor (with its trailer, when it has one)
 	{1.45, 7.0, 7.5, 5.5, 250.0, 4.50, 0.98, 1.20, 0, 0, false},    // Supercar
 	{1.08, 5.5, 6.0, 4.0, 150.0, 2.20, 0.45, 1.50, 0, 0, false},    // Biker
 };
@@ -788,6 +788,11 @@ double Stream::Junctions(Vehicle& V, const Rail& R, double Dt)
 	{
 		V.Pending = 0;
 		V.WaitT = 0.0;
+		if (!std::isnan(V.IndUntil))
+		{
+			V.Ind = 0;
+			V.IndUntil = NaN;
+		}
 		return 1e9;
 	}
 	const KindSpec& Sp = SpecOf(V.Kind);
@@ -807,10 +812,27 @@ double Stream::Junctions(Vehicle& V, const Rail& R, double Dt)
 			D = Dd;
 		}
 	}
+	// Its indicator: on from 70 m before a turn, off once it is round.
+	if (Next && Next->Turn != 0 && D < 70.0)
+	{
+		V.Ind = Next->Turn;
+		V.IndUntil = Next->S + V.Dir * 30.0;
+	}
+	else if (V.Ind != 0 && !std::isnan(V.IndUntil) && (V.S - V.IndUntil) * V.Dir > 0.0)
+	{
+		V.Ind = 0;
+		V.IndUntil = NaN;
+	}
 	if (!Next)
 	{
 		V.Pending = 0;
 		V.WaitT = 0.0;
+		return 1e9;
+	}
+	if (Next->Kind == EStop::Signal)
+	{
+		V.Pending = 0;
+		if (D < 1.0) V.ClearedS = Next->S;
 		return 1e9;
 	}
 	if (Next->Kind == EStop::Lights)

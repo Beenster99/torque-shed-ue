@@ -18,6 +18,8 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Misc/Parse.h"
 #include "Net/UnrealNetwork.h"
 #include "RenderCore.h"
@@ -74,6 +76,7 @@ void ATorqueTraffic::BeginPlay()
 	bHost = GetNetMode() != NM_Client;
 	int32 Count = -1;
 	if (FParse::Value(FCommandLine::Get(), TEXT("TorqueTrafficCount="), Count)) ForceCount = FMath::Clamp(Count, 0, TorqueTraffic::Stream::MaxVehicles);
+	LoadLooks();
 	MakeStream();
 	UE_LOG(LogTemp, Log, TEXT("Torque traffic: stood up for the ride (%s%s)"), bHost ? TEXT("host") : TEXT("client, following the host"),
 		ForceCount >= 0 ? *FString::Printf(TEXT(", measuring with %d vehicles round each rider: -TorqueTrafficCount"), ForceCount) : TEXT(""));
@@ -181,15 +184,10 @@ void ATorqueTraffic::ReadSettings()
 		S.Cap = 1000;
 		S.Hour = 12.0;
 	}
-	// The kinds drawn here: cars always (the parked cars' models); the rest once stage 5's models are in.
+	// The kinds drawn here: cars always (the parked cars' models), the rest where stage 5's models are in this build.
 	uint32_t Kinds = 0;
 	for (int32 K = 0; K < int32(TorqueTraffic::EKind::Count); ++K)
-	{
-		const TorqueTraffic::EKind Kind = TorqueTraffic::EKind(K);
-		const bool bCar = Kind == TorqueTraffic::EKind::Hatchback || Kind == TorqueTraffic::EKind::Saloon || Kind == TorqueTraffic::EKind::Estate
-			|| Kind == TorqueTraffic::EKind::Suv || Kind == TorqueTraffic::EKind::Supercar || Kind == TorqueTraffic::EKind::VanSmall;
-		if (bCar || Kind == TorqueTraffic::EKind::Biker) Kinds |= 1u << uint32_t(K);
-	}
+		if (Drawable(TorqueTraffic::EKind(K))) Kinds |= 1u << uint32_t(K);
 	S.Kinds = Kinds;
 }
 
@@ -449,35 +447,180 @@ void ATorqueTraffic::HideAll()
 	Shown.clear();
 }
 
-void ATorqueTraffic::Draw()
+// --- [stage 5] The vehicles' models ----------------------------------------------------------------------------------
+
+void ATorqueTraffic::LoadLooks()
+{
+	Looks.reset();
+	PartMesh.clear();
+	WheelMesh.clear();
+	FString Text;
+	const FString Path = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Data/RideUK/Traffic/traffic.json"));
+	if (!FFileHelper::LoadFileToString(Text, *Path))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Torque traffic: no traffic.json (%s): vans and the rest drawn as cars"), *Path);
+		return;
+	}
+	auto Made = std::make_shared<TorqueTraffic::Looks>();
+	std::string Why;
+	if (!Made->Load(std::string(TCHAR_TO_UTF8(*Text)), Why))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Torque traffic: %s"), UTF8_TO_TCHAR(Why.c_str()));
+		return;
+	}
+	const FString Content = UTF8_TO_TCHAR(Made->ContentPath.c_str());
+	auto Load = [this, &Content](const std::string& Name) -> int32
+	{
+		const FString N = UTF8_TO_TCHAR(Name.c_str());
+		UStaticMesh* M = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("%s/%s.%s"), *Content, *N, *N));
+		return M ? MeshIndex(M) : -1;
+	};
+	int32 Missing = 0;
+	for (const TorqueTraffic::LookPart& P : Made->Parts)
+	{
+		PartMesh.push_back(Load(P.Mesh));
+		Missing += PartMesh.back() < 0 ? 1 : 0;
+	}
+	for (const TorqueTraffic::LookWheelDef& W : Made->Wheels)
+	{
+		WheelMesh.push_back(Load(W.Mesh));
+		Missing += WheelMesh.back() < 0 ? 1 : 0;
+	}
+	Looks = Made;
+	int32 Kinds = 0;
+	for (int32 K = 0; K < int32(TorqueTraffic::EKind::Count); ++K) Kinds += Looks->Has(TorqueTraffic::EKind(K)) && Drawable(TorqueTraffic::EKind(K)) ? 1 : 0;
+	UE_LOG(LogTemp, Log, TEXT("Torque traffic: stage 5 models: %d kinds drawn by their own models, %d parts and %d wheels (%d meshes not in this build)"), Kinds,
+		int32(Made->Parts.size()), int32(Made->Wheels.size()), Missing);
+}
+
+bool ATorqueTraffic::Drawable(TorqueTraffic::EKind Kind) const
+{
+	using TorqueTraffic::EKind;
+	if (Kind == EKind::Biker || Kind == EKind::Hatchback || Kind == EKind::Saloon || Kind == EKind::Estate || Kind == EKind::Suv || Kind == EKind::Supercar) return true;
+	// (no model of its own here: a small van still turns up, as a car)
+	return OwnModel(Kind) || Kind == EKind::VanSmall;
+}
+
+bool ATorqueTraffic::OwnModel(TorqueTraffic::EKind Kind) const
+{
+	if (Looks && Looks->Has(Kind))
+	{
+		// (every part and wheel of every one of its models in this build)
+		bool bAll = true;
+		for (const std::vector<int>& V : Looks->Kinds[size_t(Kind)].Variants)
+			for (const int P : V)
+			{
+				bAll = bAll && size_t(P) < PartMesh.size() && PartMesh[size_t(P)] >= 0;
+				if (size_t(P) < Looks->Parts.size())
+					for (const TorqueTraffic::LookWheel& W : Looks->Parts[size_t(P)].Wheels) bAll = bAll && size_t(W.Wheel) < WheelMesh.size() && WheelMesh[size_t(W.Wheel)] >= 0;
+			}
+		return bAll;
+	}
+	return false;
+}
+
+void ATorqueTraffic::Draw(float Dt)
 {
 	const FVector Cam = Eye();
 	TMap<int32, TArray<FTransform>> Want;
+	TMap<int32, TArray<float>> WantData;   // (15 per instance: M_RideTraffic's per-instance data, traffic.json custom_data)
 	struct FBeam { double Dist; FVector At; FVector Fwd; };
 	TArray<FBeam> Lit;
+	static constexpr int32 Floats = 15;
+	auto Put = [&Want, &WantData](int32 Key, const FTransform& At, const float* Data)
+	{
+		Want.FindOrAdd(Key).Add(At);
+		WantData.FindOrAdd(Key).Append(Data, Floats);
+	};
+	// A part's place on the road as drawn: near ones on its surface (its crown and bank), tipped to its slope.
+	auto Placed = [this](double X, double Y, double Z, double Yaw, double Dist, double& OutPitch) -> FVector
+	{
+		OutPitch = 0.0;
+		double H = Y;
+		if (Plan && Dist < 300.0)
+		{
+			const double Got = Plan->RoadHeight(X, Z);
+			if (std::isfinite(Got)) H = Got;
+			if (Dist < 120.0)
+			{
+				const double Fx = std::cos(Yaw), Fz = std::sin(Yaw);
+				const double Hf = Plan->RoadHeight(X + Fx * 1.5, Z + Fz * 1.5), Hb = Plan->RoadHeight(X - Fx * 1.5, Z - Fz * 1.5);
+				if (std::isfinite(Hf) && std::isfinite(Hb)) OutPitch = std::atan2(Hf - Hb, 3.0);
+			}
+		}
+		return TTR::Ue(X, H, Z);
+	};
+	TorqueTraffic::Looks::Pose Pose;
 	for (TorqueTraffic::VehicleView& V : Shown)
 	{
 		if (V.Kind == TorqueTraffic::EKind::Biker) continue;   // (the bikers' own actor draws them)
 		FVector Spot = TTR::Ue(V.X, V.Y, V.Z);
 		const double Dist = FVector::Dist(Spot, Cam) / 100.0;
 		if (Dist > DrawM) continue;
-		// Near ones sit on the road's surface as drawn (its crown and bank), tipped to its slope.
-		double Pitch = V.Pitch;
-		if (Plan && Dist < 300.0)
+		const bool bShadow = Dist < ShadowM;
+		// Its lamps and paint (M_RideTraffic; the Fab cars' own materials don't read them).
+		float Data[Floats] = {};
+		Data[6] = -1.0f;
+		Data[7] = bNight ? 0.5f : 0.0f;
+		Data[8] = bNight ? 1.0f : 0.0f;
+		Data[9] = V.Braking ? 1.0f : 0.0f;
+		Data[10] = V.Ind < 0 ? 1.0f : 0.0f;
+		Data[11] = V.Ind > 0 ? 1.0f : 0.0f;
+		Data[13] = V.Kind == TorqueTraffic::EKind::Tractor ? 1.0f : 0.0f;   // (a tractor on the road shows its beacon)
+		Data[14] = V.Hazards ? 1.0f : 0.0f;
+		const TorqueTraffic::Vehicle* Own = OwnModel(V.Kind) ? Traffic->Find(V.Id) : nullptr;
+		if (Own && Looks)
 		{
-			const double H = Plan->RoadHeight(V.X, V.Z);
-			if (std::isfinite(H))
+			// [stage 5] Its own model: each part on the road, its wheels turning and steering.
+			double& Roll = Rolled[V.Id];
+			Roll = FMath::Fmod(Roll + V.V * double(Dt), 10000.0);
+			if (!Looks->PoseOf(*Traffic, *Own, V, Roll, Pose)) continue;
+			if (const TorqueTraffic::Livery* Li = Looks->LiveryOf(V.Kind, V.Id))
+				for (int32 C = 0; C < 3; ++C)
+				{
+					Data[C] = Li->A[C];
+					Data[3 + C] = Li->B[C];
+				}
+			Data[6] = Looks->NameCode(V.Kind, V.Id);
+			TArray<FTransform, TInlineAllocator<2>> PartAt;
+			for (const TorqueTraffic::Looks::PartPose& P : Pose.Parts)
 			{
-				V.Y = H;
-				Spot.Z = H * 100.0;
+				double Pitch = 0.0;
+				const FVector Where = Placed(P.X, P.Y, P.Z, P.Yaw, Dist, Pitch);
+				const FTransform At(FRotator(FMath::RadiansToDegrees(Pitch), FMath::RadiansToDegrees(P.Yaw), 0.0), Where);
+				PartAt.Add(At);
+				const int32 Mi = size_t(P.Part) < PartMesh.size() ? PartMesh[size_t(P.Part)] : -1;
+				if (Mi >= 0) Put(Mi * 2 + (bShadow ? 1 : 0), At, Data);
 			}
-			if (Dist < 120.0)
+			for (const TorqueTraffic::Looks::WheelPose& W : Pose.Wheels)
 			{
-				const double Fx = std::cos(V.Yaw), Fz = std::sin(V.Yaw);
-				const double Hf = Plan->RoadHeight(V.X + Fx * 1.5, V.Z + Fz * 1.5), Hb = Plan->RoadHeight(V.X - Fx * 1.5, V.Z - Fz * 1.5);
-				if (std::isfinite(Hf) && std::isfinite(Hb)) Pitch = std::atan2(Hf - Hb, 3.0);
+				const int32 Mi = size_t(W.Wheel) < WheelMesh.size() ? WheelMesh[size_t(W.Wheel)] : -1;
+				if (Mi < 0 || !PartAt.IsValidIndex(W.Part)) continue;
+				// (the json's frame to Unreal's: y to the left is -y; flipped half round, rolled about its axle, steered)
+				const FQuat Q = FQuat(FRotator(0.0, FMath::RadiansToDegrees(W.Steer), 0.0)) * FQuat(FRotator(-FMath::RadiansToDegrees(FMath::Fmod(W.Spin, 2.0 * PI)), 0.0, 0.0))
+					* FQuat(FRotator(0.0, W.Flip ? 180.0 : 0.0, 0.0));
+				const FTransform Local(Q, FVector(W.X * 100.0, -W.Y * 100.0, W.Z * 100.0));
+				Put(Mi * 2 + (bShadow && Dist < ShadowM * 0.5 ? 1 : 0), Local * PartAt[W.Part], Data);
 			}
+			// Its size as drawn, for its contacts: its whole length (a joined one straight).
+			const std::vector<int>* Variant = Looks->VariantOf(V.Kind, V.Id);
+			FSize Sz;
+			Sz.HalfLong = Variant ? Looks->LengthOf(*Variant) * 0.5 : TorqueTraffic::SpecOf(V.Kind).Length * 0.5;
+			Sz.HalfWide = TorqueTraffic::SpecOf(V.Kind).HalfWidth;
+			Sz.Height = TorqueTraffic::SpecOf(V.Kind).Height;
+			Sizes[V.Id] = Sz;
+			if (bNight && Dist < BeamM && PartAt.Num() > 0 && !Pose.Parts.empty())
+			{
+				const FVector Front = PartAt[0].GetRotation().GetForwardVector();
+				const double Nose = Looks->Parts[size_t(Pose.Parts[0].Part)].MaxX;
+				Lit.Add({Dist, PartAt[0].GetLocation() + Front * (Nose * 100.0 + 10.0) + FVector(0.0, 0.0, 90.0), Front});
+			}
+			continue;
 		}
+		// A car: the Fab cars the car parks use.
+		double Pitch = 0.0;
+		Spot = Placed(V.X, V.Y, V.Z, V.Yaw, Dist, Pitch);
+		V.Y = Spot.Z / 100.0;
 		UStaticMesh* Mesh = nullptr;
 		FTransform At;
 		if (!ATorqueRideWorld::PropModel(int32(TorqueWorld::RidePlan::PropParkedCar), int32(V.Id % 997u), Spot, V.Yaw, Mesh, At) || !Mesh) continue;
@@ -494,8 +637,7 @@ void ATorqueTraffic::Draw()
 		Sz.HalfWide = FMath::Min(B.BoxExtent.X * Sc.X, B.BoxExtent.Y * Sc.Y) / 100.0;
 		Sz.Height = B.BoxExtent.Z * 2.0 * Sc.Z / 100.0;
 		Sizes[V.Id] = Sz;
-		const bool bShadow = Dist < ShadowM;
-		Want.FindOrAdd(MeshIndex(Mesh) * 2 + (bShadow ? 1 : 0)).Add(At);
+		Put(MeshIndex(Mesh) * 2 + (bShadow ? 1 : 0), At, Data);
 		if (bNight && Dist < BeamM) Lit.Add({Dist, Spot + Front * (Sz.HalfLong * 100.0 + 10.0) + FVector(0.0, 0.0, 70.0), Front});
 	}
 	for (auto& W : Want)
@@ -523,12 +665,17 @@ void ATorqueTraffic::Draw()
 			C->SetWorldTransform(FTransform::Identity);
 			Parts.Add(W.Key, C);
 		}
-		if (C->GetInstanceCount() == W.Value.Num()) C->BatchUpdateInstancesTransforms(0, W.Value, true, true, true);
+		if (C->GetInstanceCount() == W.Value.Num()) C->BatchUpdateInstancesTransforms(0, W.Value, true, false, true);
 		else
 		{
 			C->ClearInstances();
 			C->AddInstances(W.Value, false, true);
 		}
+		// (each instance's lamps and paint)
+		if (const TArray<float>* Data = WantData.Find(W.Key))
+			for (int32 I = 0; I < W.Value.Num() && (I + 1) * Floats <= Data->Num(); ++I)
+				C->SetCustomData(I, TArrayView<const float>(Data->GetData() + I * Floats, Floats), false);
+		C->MarkRenderStateDirty();
 	}
 	for (auto& P : Parts)
 		if (P.Value && !Want.Contains(P.Key) && P.Value->GetInstanceCount() > 0) P.Value->ClearInstances();
@@ -625,13 +772,19 @@ void ATorqueTraffic::Tick(float DeltaSeconds)
 	}
 	else
 	{
-		Draw();
+		Draw(Dt);
 	}
 	// (sizes of vehicles gone: forgotten)
 	if (Sizes.size() > Shown.size() + 32)
 		for (auto It = Sizes.begin(); It != Sizes.end();)
 		{
 			if (!Traffic->Find(It->first)) It = Sizes.erase(It);
+			else ++It;
+		}
+	if (Rolled.size() > Shown.size() + 32)
+		for (auto It = Rolled.begin(); It != Rolled.end();)
+		{
+			if (!Traffic->Find(It->first)) It = Rolled.erase(It);
 			else ++It;
 		}
 	// (the log every 10 s: how many, and what it costs)
