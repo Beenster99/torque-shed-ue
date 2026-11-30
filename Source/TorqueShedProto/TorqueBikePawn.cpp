@@ -5459,7 +5459,13 @@ void ATorqueBikePawn::AimMirrors()
 
 void ATorqueBikePawn::UpdateCamera(float Dt)
 {
-	if (bOnFoot || CameraMode != 1) SetFirstPersonNear(0.0);
+	// [first person] The near plane only while you look through this bike's first-person camera: not
+	// on foot, in another view, or with the drone (or anything else) as the view (beenster: everyone
+	// else sees the whole rider, only your own neck hole is cut).
+	{
+		const APlayerController* ViewPC = Cast<APlayerController>(GetController());
+		if (bOnFoot || CameraMode != 1 || !ViewPC || ViewPC->GetViewTarget() != this) SetFirstPersonNear(0.0);
+	}
 	if (bOnFoot)
 	{
 		// On foot, in first person at eye height (the shed walker's view).
@@ -5534,7 +5540,8 @@ void ATorqueBikePawn::UpdateCamera(float Dt)
 		// the chest and the shoulders. The arms from the elbows, the gloves on the grips, the legs, the
 		// mirrors and your shadow all stay. Set from how far ahead the grips are, so the hands are never
 		// cut on bikes with close bars.
-		if (!bChin)
+		const APlayerController* FpPC = Cast<APlayerController>(GetController());
+		if (!bChin && FpPC && FpPC->GetViewTarget() == this)
 		{
 			double NearCm = 26.0;
 			FVector GripMid = FVector::ZeroVector;
