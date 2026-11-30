@@ -35,7 +35,7 @@ double Shake(uint32_t H, int Salt)
 	return double(V & 0xffffff) / double(0x1000000);
 }
 
-const Paint DamStone = {0.24f, 0.23f, 0.21f}, TrigWhite = {0.5f, 0.5f, 0.48f}, CairnStone = {0.17f, 0.165f, 0.15f};
+const Paint Crag = {0.2f, 0.195f, 0.175f}, DamStone = {0.24f, 0.23f, 0.21f}, TrigWhite = {0.5f, 0.5f, 0.48f}, CairnStone = {0.17f, 0.165f, 0.15f};
 } // namespace RideWildBits
 
 void RidePlan::IndexWild()
@@ -127,8 +127,8 @@ void RidePlan::WildTile(double X0, double Z0, double Size, int Detail, RideMesh&
 						// terraces are mapped as cliffs, and every cliff was a flat dark sheet shown both ways from one
 						// side's normal, so seen from below it was lit from behind: black. And where the ground falls
 						// only a metre or two past it (a terrace, a bank, a low outcrop) the 3 m sheet stood up out of
-						// the slope as a fin. Now each slab is the scanned stone (the walls' M_Stone, bare grey rock
-						// lightly lichened) with a face lit each way; and a low step is a rock lip only half a metre
+						// the slope as a fin. Now each slab near is the scanned stone (the walls' M_Stone, bare grey rock
+						// lightly lichened; far off the crag's plain grey), with a face lit each way; and a low step is a rock lip only half a metre
 						// over the ground on its own line, upright, down into the ground below it.)
 						for (int K = 0; K < Bits; ++K)
 						{
@@ -150,7 +150,11 @@ void RidePlan::WildTile(double X0, double Z0, double Size, int Detail, RideMesh&
 								LowB = std::fmin(OnB, FootB) - 0.6;
 								Out1 = 0.0;
 							}
-							if (!Out.Stone)
+							// (the scanned stone on the nearer squares; far off, where squares carry only the skyline's
+							// plain shapes, the crag's own grey)
+							const double Tone = 0.8 + 0.4 * Shake(W.Id, Bit.second * 64 + K + 7);
+							const bool Scanned = Detail >= 1;
+							if (Scanned && !Out.Stone)
 							{
 								Out.Stone = std::make_shared<RideMesh>();
 								Out.Stone->OriginX = Out.OriginX;
@@ -158,9 +162,9 @@ void RidePlan::WildTile(double X0, double Z0, double Size, int Detail, RideMesh&
 								Out.StoneTint = LookHere(X0 + Size * 0.5, Z0 + Size * 0.5).WallStone;
 								OwnStone = true;
 							}
-							RideMesh& Rock = *Out.Stone;
-							const double Tone = 0.8 + 0.4 * Shake(W.Id, Bit.second * 64 + K + 7);
-							const Paint Mask = {float(0.42 + 0.16 * Tone), 0.85f, float(0.15 + 0.2 * Shake(W.Id, Bit.second * 64 + K + 11))};   // (the scan's masks: bright, bare, lichen)
+							RideMesh& Rock = Scanned ? *Out.Stone : Out;
+							const Paint Mask = Scanned ? Paint{float(0.42 + 0.16 * Tone), 0.85f, float(0.15 + 0.2 * Shake(W.Id, Bit.second * 64 + K + 11))}   // (the scan's masks: bright, bare, lichen)
+								: Paint{float(Crag.R * Tone), float(Crag.G * Tone), float(Crag.B * Tone)};
 							const V3 Q0 = Pt(Pa.X + Right.X * 1.2, LowA, Pa.Z + Right.Z * 1.2), Q1 = Pt(Pb.X + Right.X * 1.2, LowB, Pb.Z + Right.Z * 1.2);
 							const V3 Q2 = Pt(Pb.X + Right.X * Out1, HighB, Pb.Z + Right.Z * Out1), Q3 = Pt(Pa.X + Right.X * Out1, HighA, Pa.Z + Right.Z * Out1);
 							// (shown towards the ground below on its right, then the same face turned to show uphill: each lit from its own side)
