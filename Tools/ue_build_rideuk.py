@@ -2495,6 +2495,9 @@ def build():
     log(animal_kit(L))
     log(bird_kit(L))   # [birds]
     log(prop_kit(L))
+    # [traffic, AI traffic plan stage 5] The traffic's vans, lorries, buses, coaches and tractors (Tools/ue_traffic_kit.py).
+    import ue_traffic_kit
+    log(ue_traffic_kit.traffic_kit(L))
     L.save_fresh_level(MAP, before)
     log("built %s and %s/M_RideLand, M_RideRoad%s" % (MAP, MAT_DIR, "".join(", " + m for m in scanned)))
 
