@@ -163,6 +163,7 @@ struct Vehicle
 	bool Pulled = false;   // [stage 7] pulled over (single track) to let one by
 	uint32_t YieldTo = 0;  // [stage 7] the one it is letting by (kept till it is past, so the two never swap)
 	double Dwell = NaN;    // [stage 7] a bus stood at a stop: seconds still to stand
+	double HeldT = 0.0;    // [178] how long it has stood behind a rider stood in its lane (then it goes round them)
 };
 
 // Where a vehicle is drawn: its middle on the road, its heading, how it leans (bikers), what it is doing.
@@ -397,4 +398,23 @@ private:
 	void Follow(const Vehicle& V, double OtherS, double OtherHalf, double Half, double OtherV, double& Hold) const;
 	void CountChecks();
 };
+
+// [178, beenster: "the test rider bot ... is riding down the centre of the road ... and he is not navigating around a
+// roundabout - more like over it"] The robot rider's line: its own side of the road, on the lane line traffic keeps
+// (a bike's place in it), round a roundabout the way the road goes round it. Plain C++ (SimTest's world_ride checks it).
+struct RiderAim
+{
+	double X = 0.0, Z = 0.0;   // the point to steer for
+	double S = NaN;            // where it is along the rail now (pass back as the next call's hint)
+	int Dir = 1;               // the way it is going along the rail
+	double Right = 0.0;        // how far right of the road's middle it is now (- its left), m
+	double Lane = 0.0;         // how far right of the middle its lane line is (- left), m
+	double Speed = 1e9;        // the most for the bends ahead (m/s), at Lean radians, braking Brake m/s/s to them
+};
+// Rail R the ride's road; (X, Z) and heading (Hx, Hz) the bike; Look m ahead along the lane. False if it is off the rail.
+bool AimRider(const Rail& R, double X, double Z, double Hx, double Hz, double Look, double Hint, RiderAim& Out, double Lean = 0.42,
+	double Brake = 2.0);
+// [178] The robot rider's most speed for the traffic ahead of it in its path (going its way, or stood): it hangs back 2 s
+// behind one and stops 6 m short of one stood. (X, Z), (Hx, Hz), V the bike's place, heading, m/s.
+double RiderHoldFor(const std::vector<VehicleView>& Shown, double X, double Z, double Hx, double Hz, double V, double Brake = 3.0);
 } // namespace TorqueTraffic

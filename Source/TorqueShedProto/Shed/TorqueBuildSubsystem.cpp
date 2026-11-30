@@ -1517,6 +1517,36 @@ int32 UTorqueBuildSubsystem::NameBoughtBikes()
 	return Renamed;
 }
 
+FString UTorqueBuildSubsystem::TestBoughtName(int32 Bay)
+{
+	const TorqueFit::BikeLayout* Lay = TBI::FitLayout();
+	if (!Lay) return TEXT("not checked: no bike layout");
+	auto ModelOf = [this, Lay](int32 At)
+	{
+		TMap<FString, FString> Parts;
+		if (!Bikes.IsValidIndex(At) || !Bikes[At].bExists || !LayoutParts(At, Parts)) return FString();
+		TorqueFit::PartsMap Map;
+		for (const TPair<FString, FString>& KV : Parts) Map[TBI::Std(KV.Key)] = TBI::Std(KV.Value);
+		return TBI::BoughtModelName(*Lay, Map);
+	};
+	int32 At = ModelOf(Bay).IsEmpty() ? INDEX_NONE : Bay;
+	for (int32 I = 0; I < Bikes.Num() && At == INDEX_NONE; ++I)
+		if (!ModelOf(I).IsEmpty()) At = I;
+	if (At == INDEX_NONE) return TEXT("not checked: no bought bike in any bay (order one first: newbike:adventure:frame=v2_ducati_multistrada:order)");
+	const FString Model = ModelOf(At);
+	FString Who = Bikes[At].Name;
+	const int32 Cut = Who.Find(TEXT("'s "), ESearchCase::CaseSensitive);
+	Who = Cut > 0 ? Who.Left(Cut) : FString(TEXT("The garage"));
+	const FString Before = Bikes[At].Name;
+	Bikes[At].Name = Who + TEXT("'s adventure bike");
+	const FString Classed = Bikes[At].Name;
+	const int32 Renamed = NameBoughtBikes();
+	const bool bOk = Bikes[At].Name.StartsWith(Who + TEXT("'s ") + Model);
+	MarkSave();
+	return FString::Printf(TEXT("bay %d's bought bike (%s): was \"%s\", set to \"%s\", now \"%s\" (%d renamed): %s"), At + 1, *Model, *Before,
+		*Classed, *Bikes[At].Name, Renamed, bOk ? TEXT("PASS") : TEXT("FAIL"));
+}
+
 int32 UTorqueBuildSubsystem::DropSpeedTwins()
 {
 	// Every bike is made from the part list now (the Speed Twin model is out of the game): a saved

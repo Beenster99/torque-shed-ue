@@ -747,6 +747,9 @@ public:
 
 	// [engine parts] The robot's v2fit:SLOT:PART check (TorqueShedTest): V2FitReason on bay Bay's bike.
 	FString TestV2FitReason(int32 Bay, FName Slot, FName Part) const { return V2FitReason(Bay, 0, Slot, Part); }
+	// [V3 bikes] The robot's boughtname check (TorqueShedTest): bay Bay's bike (else the first bay with a bought bike)
+	// given back its class name as it came ("<who>'s adventure bike"), then the load's rename run on it. Logs both.
+	FString TestBoughtName(int32 Bay);
 
 private:
 	TArray<FTorqueShedBike> Bikes;
