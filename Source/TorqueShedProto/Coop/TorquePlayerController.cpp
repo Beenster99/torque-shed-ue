@@ -828,6 +828,10 @@ FString ATorquePlayerController::TestSet(const FString& Field, const FString& Va
 	else if (F == TEXT("placelookup")) S.bPlaceLookup = bOn;
 	else if (F == TEXT("rideawards")) S.bRideAwards = bOn;   // [ride awards]
 	else if (F == TEXT("trains")) S.bTrains = bOn;   // [trains]
+	else if (F == TEXT("traffic")) S.bTraffic = bOn;   // [AI traffic]
+	else if (F == TEXT("bikers")) S.bAiBikers = bOn;
+	else if (F == TEXT("trafficamount")) S.TrafficAmount = FMath::Clamp(V, 0.0f, 1.0f);
+	else if (F == TEXT("trafficspeed")) S.TrafficSpeed = FMath::Clamp(V, 0.0f, 1.0f);
 	else if (F == TEXT("fps")) S.bFpsCounter = bOn;
 	else if (F == TEXT("autoshift")) S.bAutoShift = bOn;
 	else if (F == TEXT("recentre")) S.bCameraRecentre = bOn;
@@ -1768,6 +1772,39 @@ TArray<ATorquePlayerController::FRow> ATorquePlayerController::Rows()
 			else
 				Toggle(TEXT("Trains"), S.bTrains,
 					TEXT("Trains running on every railway line to a made-up timetable, with working level crossings. Off: no trains, crossings stay open"));
+		}
+		// [AI traffic] Traffic on the roads, other bikers, how much and how briskly: the host's choice for everyone
+		// (shown, not changed, on a joined machine).
+		{
+			const ATorqueGameState* TrafficState = GetWorld() ? GetWorld()->GetGameState<ATorqueGameState>() : nullptr;
+			auto AmountWord = [](float V) { return V < 0.15f ? FString(TEXT("Quiet")) : V < 0.4f ? FString(TEXT("Light")) : V < 0.65f ? FString(TEXT("Normal")) : V < 0.9f ? FString(TEXT("Busy")) : FString(TEXT("Very busy")); };
+			auto SpeedWord = [](float V) { return V < 0.15f ? FString(TEXT("Sunday drivers")) : V < 0.4f ? FString(TEXT("Steady")) : V < 0.65f ? FString(TEXT("Normal")) : V < 0.9f ? FString(TEXT("Brisk")) : FString(TEXT("Pressing on")); };
+			if (bClient)
+			{
+				Add(TEXT("Traffic"), TrafficState && TrafficState->bTrafficOn ? FString(TEXT("On")) : FString(TEXT("Off")),
+					TEXT("Cars, vans, lorries and buses on the roads (set by the host)"), nullptr);
+				R.Last().bDisabled = true;
+				Add(TEXT("Other bikers"), TrafficState && TrafficState->bBikersOn ? FString(TEXT("On")) : FString(TEXT("Off")),
+					TEXT("Other riders out on the roads, who nod or wave as you pass (set by the host)"), nullptr);
+				R.Last().bDisabled = true;
+				Add(TEXT("Amount of traffic"), AmountWord(TrafficState ? TrafficState->TrafficAmount : 0.5f), TEXT("How much traffic is about (set by the host)"), nullptr);
+				R.Last().bDisabled = true;
+				Add(TEXT("Driver speed"), SpeedWord(TrafficState ? TrafficState->TrafficSpeed : 0.5f), TEXT("How briskly the drivers go (set by the host)"), nullptr);
+				R.Last().bDisabled = true;
+			}
+			else
+			{
+				Toggle(TEXT("Traffic"), S.bTraffic,
+					TEXT("Cars, vans, lorries and buses on the road you ride, both ways, each at a pace of its own. They don't swerve for you: hit one faster than about 9 mph and you come off. Off: empty roads (parked cars stay)"));
+				Toggle(TEXT("Other bikers"), S.bAiBikers,
+					TEXT("Other riders out on the roads, alone or in twos and threes. They ride their own ride, overtake often, and nod or wave as you pass"));
+				SettingF(TEXT("Amount of traffic"), AmountWord(S.TrafficAmount),
+					TEXT("From quiet to busy: the most about you at once. A single-track lane is always quiet and a town busy, nights are quieter, and if the frame rate is under pressure the game shows fewer"),
+					S.TrafficAmount, 0.0f, 1.0f, 0.05f);
+				SettingF(TEXT("Driver speed"), SpeedWord(S.TrafficSpeed),
+					TEXT("From Sunday drivers to pressing on: moves the whole spread, so some are always slower than the rest and some break the limit. Nobody takes a bend faster than it allows"),
+					S.TrafficSpeed, 0.0f, 1.0f, 0.05f);
+			}
 		}
 		// [reports] beenster, build 155: a friend's game crashed. The crash and freeze reports, to zip up and send.
 		{

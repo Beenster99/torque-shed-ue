@@ -25,6 +25,7 @@
 #include "World/TorqueRideWorld.h"
 #include "World/TorqueForecourtGarage.h"
 #include "World/TorqueTrains.h"   // [trains]
+#include "World/TorqueTraffic.h"   // [AI traffic]
 #include "World/TorqueFerry.h"
 #include "World/TorqueLevelCrossing.h"
 #include "Shed/TorquePartsComputer.h"
@@ -1099,7 +1100,8 @@ void ATorqueBikePawn::GatherOtherBikes()
 		Contacts->SetBoxes(Boxes);
 	}
 	// [trains] A train near the bike: its contacts made for it (a rider who meets a train is knocked off).
-	if (bRealRide && Sim && !Contacts && ATorqueTrains::AnyNear(GetWorld(), Sim->Position.x, Sim->Position.z, 60.0))
+	if (bRealRide && Sim && !Contacts && (ATorqueTrains::AnyNear(GetWorld(), Sim->Position.x, Sim->Position.z, 60.0)
+		|| ATorqueTraffic::AnyNear(GetWorld(), Sim->Position.x, Sim->Position.z, 60.0)))   // [AI traffic] (and a vehicle)
 	{
 		Contacts = MakeUnique<ContactWorld>();
 		Sim->Contacts = Contacts.Get();
@@ -1115,6 +1117,7 @@ void ATorqueBikePawn::GatherOtherBikes()
 	}
 	Contacts->Capsules.clear();
 	if (bRealRide && Sim) ATorqueTrains::Capsules(GetWorld(), Sim->Position.x, Sim->Position.y, Sim->Position.z, Contacts->Capsules);   // [trains] the trains' vehicles, moving
+	if (bRealRide && Sim) ATorqueTraffic::Capsules(GetWorld(), Sim->Position.x, Sim->Position.y, Sim->Position.z, Contacts->Capsules);   // [AI traffic] the traffic, moving (and the bikers, hooked)
 	// [co-op] Riders pass through each other (beenster, build 135: no clashing); -TorqueRiderCollide
 	// puts the other bikes back as solid, for checking the contacts.
 	static const bool bCollide = FParse::Param(FCommandLine::Get(), TEXT("TorqueRiderCollide"));

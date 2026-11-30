@@ -7,10 +7,10 @@
 
 namespace TorqueTraffic
 {
-namespace
+// (named, not anonymous: Unreal's unity builds put several .cpp files in one)
+namespace CoreBits
 {
-constexpr double G = 9.81;
-constexpr double Pi = 3.14159265358979323846;
+constexpr double Gravity = 9.81;
 double Lerp(double A, double B, double T) { return A + (B - A) * T; }
 double Clamp(double V, double Lo, double Hi) { return std::max(Lo, std::min(Hi, V)); }
 double MoveToward(double From, double To, double By)
@@ -41,7 +41,8 @@ const KindSpec Specs[size_t(EKind::Count)] = {
 };
 const char* Names[size_t(EKind::Count)] = {"hatchback", "saloon", "estate", "suv", "van_small", "van_panel", "van_luton", "lorry_rigid",
 	"artic", "coach", "bus_single", "bus_double", "tractor", "supercar", "biker"};
-} // namespace
+} // namespace CoreBits
+using namespace CoreBits;
 
 const char* KindName(EKind K) { return size_t(K) < size_t(EKind::Count) ? Names[size_t(K)] : "?"; }
 bool KindFromName(const std::string& Name, EKind& Out)
@@ -252,6 +253,9 @@ EKind Stream::PickKind(double Busy, double Half)
 		}
 	}
 	if (Half < 2.0 && SpecOf(Kind).Heavy && Kind != EKind::Tractor) Kind = EKind::VanSmall;   // nothing that big down a single-track lane
+	// (a kind not drawn here yet: a small van, else a hatchback)
+	auto Drawn = [this](EKind K) { return (Set.Kinds >> uint32_t(K) & 1u) != 0; };
+	if (!Drawn(Kind)) Kind = Drawn(EKind::VanSmall) && (Kind == EKind::VanPanel || Kind == EKind::VanLuton) ? EKind::VanSmall : EKind::Hatchback;
 	return Kind;
 }
 
@@ -378,8 +382,8 @@ int Stream::WantedNow() const
 		const double Half = R ? R->At(F.S).Half : 2.5;
 		double N = Lerp(OpenCount, TownCount, F.Busy) * Times * Hour;
 		if (Half < 2.0) N *= 0.4;   // a single-track lane is quiet at any setting
-		if (!Set.On) N *= 0.15;     // bikers alone
-		Total += std::max(Set.Amount > 0.0 ? 1 : 0, int(std::lround(N)));
+		if (!Set.On) N *= Brains[size_t(EKind::Biker)] ? 0.15 : 0.0;     // bikers alone
+		Total += std::max(Set.Amount > 0.0 && N > 0.0 ? 1 : 0, int(std::lround(N)));
 	}
 	return std::min({Total, MaxVehicles, std::max(Set.Cap, 0)});
 }
@@ -430,7 +434,7 @@ bool Stream::SpawnOne()
 	}
 	if (!ClearAt(R->Id, S, Dir, 30.0)) return false;
 	EKind Kind = PickKind(At.Busy, At.Half);
-	if (Set.Bikers && (!Set.On || Rand(0.0, 1.0) < (At.Busy > 0.5 ? 0.05 : 0.12))) Kind = EKind::Biker;
+	if (Set.Bikers && Brains[size_t(EKind::Biker)] && (!Set.On || Rand(0.0, 1.0) < (At.Busy > 0.5 ? 0.05 : 0.12))) Kind = EKind::Biker;
 	else if (!Set.On) return false;
 	if (Kind != EKind::Biker && At.Busy < 0.3 && At.Half >= 2.5 && Rand(0.0, 1.0) < 0.035
 		&& std::none_of(List.begin(), List.end(), [](const Vehicle& O) { return O.Kind == EKind::Supercar; }))
@@ -587,7 +591,7 @@ void Stream::Drive(Vehicle& V, double Dt)
 		}
 		V.Bend = Best;
 		const double Grade = At.Grade * V.Dir;
-		V.Climb = Sp.Power / (G * std::max(Grade, 0.0) + ClimbDrag);
+		V.Climb = Sp.Power / (Gravity * std::max(Grade, 0.0) + ClimbDrag);
 		if (Grade < -0.05 && Sp.Power < 20.0)
 			// Down a steep hill a lorry or coach holds back in a low gear.
 			V.Climb = std::min(V.Climb, Lerp(16.0, 8.0, Clamp((-Grade - 0.05) / 0.07, 0.0, 1.0)));
@@ -848,7 +852,7 @@ VehicleView Stream::ViewOf(const Vehicle& V) const
 	Out.Yaw = std::atan2(At.Fz * V.Dir, At.Fx * V.Dir);
 	Out.Pitch = std::atan(At.Grade * V.Dir);
 	const double K = R->Curvature(V.S) * V.Dir;
-	Out.Lean = std::atan(V.V * V.V * K / G);
+	Out.Lean = std::atan(V.V * V.V * K / Gravity);
 	Out.Steer = Clamp(std::atan(SpecOf(V.Kind).Length * 0.6 * K), -0.6, 0.6);
 	return Out;
 }

@@ -70,6 +70,14 @@ struct FTorqueSettings
 	// off if this doesn't work well"). Off: no trains, no train sounds, the level crossings stay open. The host's choice
 	// for everyone in co-op (ATorqueGameState::bTrainsOn).
 	bool bTrains = true;
+	// [AI traffic] Cars, vans, lorries and buses on Ride UK's roads (beenster, Nov 30 2026: off by default, turned on here),
+	// how much of it (0 quiet .. 1 busy; 0.5 the original game's), and how briskly the drivers go (0 Sunday drivers ..
+	// 1 pressing on: moves the whole spread of paces, some always over the limit). Other bikers have their own switch.
+	// The host's for everyone in co-op (ATorqueGameState).
+	bool bTraffic = false;
+	bool bAiBikers = false;
+	float TrafficAmount = 0.5f;
+	float TrafficSpeed = 0.5f;
 	float Fov = 80.0f;          // field of view, degrees: on foot as it is, the bike's cameras moved by as much
 	bool bAutoShift = true;     // the gearbox changes itself (G / R3 while riding)
 	bool bTelemetry = false;    // live strips of what the bike is doing, while riding (F3)
