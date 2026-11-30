@@ -222,15 +222,18 @@ void ATorqueTraffic::KeepRails(const std::vector<TorqueTraffic::Rider>& Riders)
 	for (const TorqueTraffic::Rider& R : Riders)
 	{
 		int32 OnRail = -1;
-		for (const std::unique_ptr<TorqueTraffic::Rail>& Ra : Traffic->Rails())
-		{
-			double S = 0.0, Left = 0.0;
-			if (Ra->Project(R.X, R.Z, 8.0, S, Left) && std::fabs(Left) < Ra->At(S).Half + 3.0)
+		// (a rider's own road's rail before a side road's that runs along it for a while)
+		for (int32 Pass = 0; Pass < 2 && OnRail < 0; ++Pass)
+			for (const std::unique_ptr<TorqueTraffic::Rail>& Ra : Traffic->Rails())
 			{
-				OnRail = Ra->Id;
-				break;
+				double S = 0.0, Left = 0.0;
+				if (Ra->Feeder == (Pass == 0)) continue;
+				if (Ra->Project(R.X, R.Z, 8.0, S, Left) && std::fabs(Left) < Ra->At(S).Half + 3.0)
+				{
+					OnRail = Ra->Id;
+					break;
+				}
 			}
-		}
 		if (OnRail < 0)
 		{
 			TorqueTraffic::Rail Made;
@@ -247,6 +250,63 @@ void ATorqueTraffic::KeepRails(const std::vector<TorqueTraffic::Rider>& Riders)
 			}
 		}
 		if (OnRail >= 0) Traffic->SetRiderRail(R.Id, OnRail);
+	}
+	// [stage 4] The side roads off each rider's road within 800 m, so traffic comes out of junctions: one more each time
+	// (each takes a few ms to make), at most FeedersMost kept.
+	if (Traffic->Set.On)
+	{
+		int32 Feeders = 0;
+		std::vector<std::string> Have;
+		for (const std::unique_ptr<TorqueTraffic::Rail>& Ra : Traffic->Rails())
+		{
+			Have.push_back(Ra->Key);
+			Feeders += Ra->Feeder ? 1 : 0;
+		}
+		// (full: the farthest with nothing on it, over 900 m from every rider, let go to make room)
+		while (Feeders >= FeedersMost)
+		{
+			int32 Worst = -1;
+			double WorstD = -1.0;
+			for (const std::unique_ptr<TorqueTraffic::Rail>& Ra : Traffic->Rails())
+			{
+				if (!Ra->Feeder) continue;
+				bool bUsed = false;
+				for (const TorqueTraffic::Vehicle& V : Traffic->Vehicles()) bUsed = bUsed || V.Rail == Ra->Id;
+				if (bUsed) continue;
+				double NearM = 1e18;
+				for (const TorqueTraffic::Rider& R : Riders)
+				{
+					double S = 0.0, Left = 0.0;
+					if (Ra->Project(R.X, R.Z, 3000.0, S, Left)) NearM = std::min(NearM, std::fabs(Left));
+				}
+				if (NearM > WorstD)
+				{
+					WorstD = NearM;
+					Worst = Ra->Id;
+				}
+			}
+			if (Worst < 0 || WorstD < 900.0) break;
+			Traffic->RemoveRail(Worst);
+			--Feeders;
+		}
+		for (const TorqueTraffic::Rider& R : Riders)
+		{
+			if (Feeders >= FeedersMost) break;
+			for (const std::unique_ptr<TorqueTraffic::Rail>& Ra : Traffic->Rails())
+			{
+				double S = 0.0, Left = 0.0;
+				if (Ra->Feeder || !Ra->Project(R.X, R.Z, 8.0, S, Left)) continue;
+				std::vector<TorqueTraffic::Rail> Made;
+				TorqueTraffic::FeedersFor(*Plan, *Ra, S, 800.0, 1, Have, Made);
+				for (TorqueTraffic::Rail& F : Made)
+				{
+					Have.push_back(F.Key);
+					Traffic->AddRail(std::move(F));
+					++Feeders;
+				}
+				break;
+			}
+		}
 	}
 	// (let go: no rider within 1.5 km of it and nothing on it)
 	std::vector<int> Gone;
@@ -504,6 +564,14 @@ void ATorqueTraffic::Draw()
 	}
 }
 
+// [stage 4] The traffic lights' clock: the server's seconds, under an hour, as the lamps run by (ATorqueGameState's
+// Signals), so a car stops on the red a rider sees.
+double ATorqueTraffic::ClockNow() const
+{
+	const ATorqueGameState* GS = GetWorld() ? GetWorld()->GetGameState<ATorqueGameState>() : nullptr;
+	return GS ? FMath::Fmod(double(GS->GetServerWorldTimeSeconds()), 3600.0) : 0.0;
+}
+
 // --- Every frame ------------------------------------------------------------------------------------------------------
 
 void ATorqueTraffic::Tick(float DeltaSeconds)
@@ -529,6 +597,7 @@ void ATorqueTraffic::Tick(float DeltaSeconds)
 			SinceRails = 0.0;
 			KeepRails(Riders);
 		}
+		Traffic->Set.Clock = ClockNow();
 		Traffic->Step(Dt, Riders);
 		BumpCheck(Riders);
 		SinceSend += Dt;
@@ -546,6 +615,7 @@ void ATorqueTraffic::Tick(float DeltaSeconds)
 	else
 	{
 		FollowHost();
+		Traffic->Set.Clock = ClockNow();
 		Traffic->Step(Dt, Riders);
 	}
 	Traffic->Views(Shown);
@@ -638,9 +708,16 @@ FString ATorqueTraffic::Test(const UWorld* InWorld, const FString& What, ATorque
 	if (What == TEXT("check"))
 	{
 		const TorqueTraffic::Stream::Check& C = S.Checks;
-		const bool bOk = C.OffLane == 0 && C.Overlaps == 0 && C.WrongWay == 0 && C.RemovedInView == 0;
-		return FString::Printf(TEXT("traffic check %s: most out %d, off lane %d, overlaps %d (worst %.2f m), wrong way %d, removed in view %d"),
-			bOk ? TEXT("PASS") : TEXT("FAIL"), C.Vehicles, C.OffLane, C.Overlaps, C.WorstOverlap, C.WrongWay, C.RemovedInView);
+		const bool bOk = C.OffLane == 0 && C.Overlaps == 0 && C.WrongWay == 0 && C.RemovedInView == 0 && C.RanRed == 0 && C.Collisions == 0;
+		int32 Feeders = 0, Stops = 0;
+		for (const std::unique_ptr<TorqueTraffic::Rail>& Ra : S.Rails())
+		{
+			Feeders += Ra->Feeder ? 1 : 0;
+			Stops += int32(Ra->Stops.size());
+		}
+		return FString::Printf(TEXT("traffic check %s: most out %d, off lane %d, overlaps %d (worst %.2f m), wrong way %d, removed in view %d; junctions: %d side roads, %d stops, gave way %d, stopped at red %d, over on red %d, crashes %d, longest wait %.0f s"),
+			bOk ? TEXT("PASS") : TEXT("FAIL"), C.Vehicles, C.OffLane, C.Overlaps, C.WorstOverlap, C.WrongWay, C.RemovedInView, Feeders, Stops, C.GaveWay, C.StoppedAtRed,
+			C.RanRed, C.Collisions, C.LongestWait);
 	}
 	if (What == TEXT("near") || What == TEXT("goto"))
 	{

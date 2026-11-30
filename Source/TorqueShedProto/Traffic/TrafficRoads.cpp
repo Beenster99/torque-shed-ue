@@ -77,10 +77,12 @@ P2 HeadingFrom(const std::vector<RoadPoint>& Pts, bool FromFront)
 	return FromFront ? Unit(Pts[K].At - Pts[0].At) : Unit(Pts[N - 1 - K].At - Pts[N - 1].At);
 }
 
-// The ride's road as a rail, for finding where a road meets it.
+// The ride's road as a rail, for finding where a road meets it (its segments by 25 m squares: quick to look up).
 struct RideIndex
 {
 	Rail R;
+	std::unordered_map<long long, std::vector<int>> Cells;
+	static long long CellOf(double X, double Z) { return (long long)std::floor(X / 25.0) * 1000003LL + (long long)std::floor(Z / 25.0); }
 	explicit RideIndex(const RidePlan& Plan)
 	{
 		for (const RoadPoint& P : Plan.Road)
@@ -91,17 +93,54 @@ struct RideIndex
 			R.Pts.push_back(Q);
 		}
 		R.Measure(0.0);
+		for (size_t I = 0; I + 1 < R.Pts.size(); ++I)
+		{
+			const long long A = CellOf(R.Pts[I].X, R.Pts[I].Z), B = CellOf(R.Pts[I + 1].X, R.Pts[I + 1].Z);
+			Cells[A].push_back(int(I));
+			if (B != A) Cells[B].push_back(int(I));
+		}
+	}
+	// Rail::Project's answer within Reach (at most 25 m) of (X, Z).
+	bool Project(double X, double Z, double Reach, double& OutS, double& OutLeft) const
+	{
+		double Best = Reach * Reach;
+		bool Got = false;
+		for (int Dx = -1; Dx <= 1; ++Dx)
+			for (int Dz = -1; Dz <= 1; ++Dz)
+			{
+				auto It = Cells.find(CellOf(X + Dx * 25.0, Z + Dz * 25.0));
+				if (It == Cells.end()) continue;
+				for (const int I : It->second)
+				{
+					const RailPoint& A = R.Pts[size_t(I)];
+					const RailPoint& B = R.Pts[size_t(I) + 1];
+					const double Dxs = B.X - A.X, Dzs = B.Z - A.Z;
+					const double L2 = std::max(Dxs * Dxs + Dzs * Dzs, 1e-9);
+					const double T = std::max(0.0, std::min(1.0, ((X - A.X) * Dxs + (Z - A.Z) * Dzs) / L2));
+					const double Px = A.X + Dxs * T, Pz = A.Z + Dzs * T;
+					const double D2 = (Px - X) * (Px - X) + (Pz - Z) * (Pz - Z);
+					if (D2 < Best)
+					{
+						Best = D2;
+						Got = true;
+						OutS = A.S + T * (B.S - A.S);
+						OutLeft = ((X - Px) * Dzs - (Z - Pz) * Dxs) / std::sqrt(L2);
+					}
+				}
+			}
+		return Got;
 	}
 };
 
-// [stage 4] Whether traffic may turn at a junction (beenster: only where the junction checker passes it). The checker
-// runs in SimTest, so until the junctions thread gives the game a pass mark per place: a plain one only (a T, a
-// crossroads, a fork, a bend or a roundabout, not sprawling, paved, not a dual carriageway's gap or a slip).
-bool TurnOk(const RidePlan::JunctionPlace& J)
+// [stage 4] Whether traffic may turn at a junction (beenster: only where the junction checker passes it): the junctions
+// thread's runtime grade (RidePlan::JunctionPasses: built whole, its stand-in for the checker), and a plain one at that
+// (a T, a crossroads, a fork, a bend or a roundabout, not sprawling, paved, not a dual carriageway's gap or a slip).
+bool TurnOk(const RidePlan& Plan, const RidePlan::JunctionPlace& J)
 {
 	using EJ = RidePlan::EJunction;
 	const bool Plain = J.Kind == EJ::T || J.Kind == EJ::Cross || J.Kind == EJ::Bend || J.Kind == EJ::Fork || J.Kind == EJ::Ring || J.Kind == EJ::Mini;
-	return Plain && J.Span <= RidePlan::JunctionSpanMost && !J.Unpaved && !J.Dual;
+	const int Place = int(&J - Plan.JunctionPlaces.data());
+	return Plain && J.Span <= RidePlan::JunctionSpanMost && !J.Unpaved && !J.Dual && Plan.JunctionPasses(Place);
 }
 const RidePlan::JunctionPlace* PlaceAt(const RidePlan& Plan, int Node)
 {
@@ -121,14 +160,14 @@ void CarryOn(const RidePlan& Plan, const RideIndex& Ride, int Node, P2 Heading, 
 		const P2 At = G.Nodes[size_t(Node)];
 		// Onto the ride's road where it meets it: along it the way nearer straight on.
 		double S = 0.0, Left = 0.0;
-		if (Ride.R.Valid() && Ride.R.Project(At.X, At.Z, 10.0, S, Left))
+		if (Ride.R.Valid() && Ride.Project(At.X, At.Z, 10.0, S, Left))
 		{
 			const size_t I = Ride.R.Below(S);
 			const P2 Along = Unit(P2(Ride.R.Pts[I + 1].X - Ride.R.Pts[I].X, Ride.R.Pts[I + 1].Z - Ride.R.Pts[I].Z));
 			const bool Back = Along.X * Heading.X + Along.Z * Heading.Z < 0.0;
 			// (turning onto it: only at a junction traffic may turn at)
 			const RidePlan::JunctionPlace* Jr = PlaceAt(Plan, Node);
-			if (Jr && Jr->Roads >= 3 && std::fabs(Along.X * Heading.X + Along.Z * Heading.Z) < std::cos(TurnAt) && !TurnOk(*Jr))
+			if (Jr && Jr->Roads >= 3 && std::fabs(Along.X * Heading.X + Along.Z * Heading.Z) < std::cos(TurnAt) && !TurnOk(Plan, *Jr))
 			{
 				Refused = true;
 				RefusedAt = At;
@@ -179,7 +218,7 @@ void CarryOn(const RidePlan& Plan, const RideIndex& Ride, int Node, P2 Heading, 
 		}
 		if (Best < 0 || (!BestThrough && BestTurn > TurnMost)) return;
 		// (a turn at a junction traffic may not turn at: the rail ends there)
-		if (J && J->Roads >= 3 && BestTurn > TurnAt && !TurnOk(*J))
+		if (J && J->Roads >= 3 && BestTurn > TurnAt && !TurnOk(Plan, *J))
 		{
 			Refused = true;
 			RefusedAt = At;
@@ -229,32 +268,49 @@ uint32_t JunctionKey(double X, double Z, uint32_t Salt)
 	return H == 0 ? 1u : H;
 }
 
-// The runs of the rail within Reach of (X, Z): each one's nearest S.
-std::vector<double> Passes(const Rail& R, double X, double Z, double Reach)
+// A rail's points by 32 m squares (for Passes).
+struct PointGrid
 {
-	std::vector<double> Out;
-	bool In = false;
-	double BestS = 0.0, BestD = 1e18;
-	for (const RailPoint& P : R.Pts)
+	std::unordered_map<long long, std::vector<int>> Cells;
+	static long long CellOf(double X, double Z) { return (long long)std::floor(X / 32.0) * 1000003LL + (long long)std::floor(Z / 32.0); }
+	explicit PointGrid(const Rail& R)
 	{
-		const double D = std::hypot(P.X - X, P.Z - Z);
-		if (D < Reach)
+		for (size_t I = 0; I < R.Pts.size(); ++I) Cells[CellOf(R.Pts[I].X, R.Pts[I].Z)].push_back(int(I));
+	}
+};
+
+// The runs of the rail within Reach of (X, Z): each one's nearest S.
+std::vector<double> Passes(const Rail& R, const PointGrid& Grid, double X, double Z, double Reach)
+{
+	std::vector<int> Near;
+	const int Span = int(std::ceil(Reach / 32.0));
+	for (int Dx = -Span; Dx <= Span; ++Dx)
+		for (int Dz = -Span; Dz <= Span; ++Dz)
 		{
-			if (!In || D < BestD)
-			{
-				BestD = D;
-				BestS = P.S;
-			}
-			In = true;
+			auto It = Grid.Cells.find(PointGrid::CellOf(X + Dx * 32.0, Z + Dz * 32.0));
+			if (It == Grid.Cells.end()) continue;
+			for (const int I : It->second)
+				if (std::hypot(R.Pts[size_t(I)].X - X, R.Pts[size_t(I)].Z - Z) < Reach) Near.push_back(I);
 		}
-		else if (In)
+	std::sort(Near.begin(), Near.end());
+	std::vector<double> Out;
+	double BestD = 1e18, BestS = 0.0;
+	for (size_t K = 0; K < Near.size(); ++K)
+	{
+		if (K > 0 && Near[K] != Near[K - 1] + 1)
 		{
 			Out.push_back(BestS);
-			In = false;
 			BestD = 1e18;
 		}
+		const RailPoint& P = R.Pts[size_t(Near[K])];
+		const double D = std::hypot(P.X - X, P.Z - Z);
+		if (D < BestD)
+		{
+			BestD = D;
+			BestS = P.S;
+		}
 	}
-	if (In) Out.push_back(BestS);
+	if (!Near.empty()) Out.push_back(BestS);
 	return Out;
 }
 
@@ -285,6 +341,7 @@ void AddStops(const RidePlan& Plan, Rail& Out)
 		X1 = std::max(X1, P.X);
 		Z1 = std::max(Z1, P.Z);
 	}
+	const PointGrid Grid(Out);
 	auto InBox = [&](const P2& At, double Pad) { return At.X > X0 - Pad && At.X < X1 + Pad && At.Z > Z0 - Pad && At.Z < Z1 + Pad; };
 	auto Way = [&](double S, int Dir) {
 		const signed char Ow = Out.At(S).OneWay;
@@ -343,7 +400,7 @@ void AddStops(const RidePlan& Plan, Rail& Out)
 		const double Start = std::fmod(SignalChance(std::floor(Centre.X / 40.0), std::floor(Centre.Z / 40.0), 61) * SignalCycle, SignalCycle);
 		const uint32_t Key = JunctionKey(Centre.X, Centre.Z, 7u);
 		bool Any = false;
-		for (const double Sc : Passes(Out, Centre.X, Centre.Z, Across + 6.0))
+		for (const double Sc : Passes(Out, Grid, Centre.X, Centre.Z, Across + 6.0))
 		{
 			for (const int Dir : {1, -1})
 			{
@@ -420,7 +477,7 @@ void AddStops(const RidePlan& Plan, Rail& Out)
 				MajorHalf = std::max(MajorHalf, Pts.front().At.DistanceTo(J.At) < Pts.back().At.DistanceTo(J.At) ? Pts.front().Half : Pts.back().Half);
 		}
 		const uint32_t Key = JunctionKey(J.At.X, J.At.Z, 3u);
-		for (const double Sc : Passes(Out, J.At.X, J.At.Z, std::max(8.0, J.Span * 0.5 + 4.0)))
+		for (const double Sc : Passes(Out, Grid, J.At.X, J.At.Z, std::max(8.0, J.Span * 0.5 + 4.0)))
 		{
 			for (const int Dir : {1, -1})
 			{
@@ -480,21 +537,28 @@ bool Build(const RidePlan& Plan, const std::vector<Part>& Parts, Rail& Out)
 	Out = Rail();
 	Out.KeepLeft = Plan.KeepLeft();
 	Out.Key = KeyOf(Parts);
-	// The junctions (three or more roads) by 50 m squares, to mark the points in their mouths.
-	std::unordered_map<long long, std::vector<P2>> Junctions;
-	auto Cell = [](double V) { return (long long)std::floor(V / 50.0); };
-	auto CellKey = [](long long X, long long Z) { return X * 1000003LL + Z; };
+	// The junctions (three or more roads) about its points, by x, to mark the points in their mouths.
+	double X0 = 1e18, Z0 = 1e18, X1 = -1e18, Z1 = -1e18;
+	for (const Part& P : Parts)
+	{
+		const std::vector<RoadPoint>& Pts = Plan.RoadOf(P.Which);
+		const int Lo = std::max(0, std::min(P.From, P.To)), Hi = std::min(int(Pts.size()) - 1, std::max(P.From, P.To));
+		for (int I = Lo; I <= Hi; ++I)
+		{
+			X0 = std::min(X0, Pts[size_t(I)].At.X);
+			Z0 = std::min(Z0, Pts[size_t(I)].At.Z);
+			X1 = std::max(X1, Pts[size_t(I)].At.X);
+			Z1 = std::max(Z1, Pts[size_t(I)].At.Z);
+		}
+	}
+	std::vector<P2> Junctions;
 	for (const RidePlan::JunctionPlace& J : Plan.JunctionPlaces)
-		if (J.Roads >= 3) Junctions[CellKey(Cell(J.At.X), Cell(J.At.Z))].push_back(J.At);
+		if (J.Roads >= 3 && J.At.X > X0 - 20.0 && J.At.X < X1 + 20.0 && J.At.Z > Z0 - 20.0 && J.At.Z < Z1 + 20.0) Junctions.push_back(J.At);
+	std::sort(Junctions.begin(), Junctions.end(), [](const P2& A, const P2& B) { return A.X < B.X; });
 	auto NearJunction = [&](const P2& At, double Reach) {
-		for (long long Dx = -1; Dx <= 1; ++Dx)
-			for (long long Dz = -1; Dz <= 1; ++Dz)
-			{
-				auto It = Junctions.find(CellKey(Cell(At.X) + Dx, Cell(At.Z) + Dz));
-				if (It == Junctions.end()) continue;
-				for (const P2& J : It->second)
-					if (J.DistanceTo(At) < Reach) return true;
-			}
+		auto It = std::lower_bound(Junctions.begin(), Junctions.end(), At.X - Reach, [](const P2& J, double X) { return J.X < X; });
+		for (; It != Junctions.end() && It->X <= At.X + Reach; ++It)
+			if (It->DistanceTo(At) < Reach) return true;
 		return false;
 	};
 	for (const Part& P : Parts)
@@ -549,20 +613,20 @@ bool Build(const RidePlan& Plan, const std::vector<Part>& Parts, Rail& Out)
 } // namespace RoadsBits
 using namespace RoadsBits;
 
-bool RailFor(const RidePlan& Plan, double X, double Z, Rail& Out)
+bool PartsFor(const RidePlan& Plan, double X, double Z, std::vector<Part>& Parts)
 {
+	Parts.clear();
 	if (!Plan.Ok || Plan.Road.size() < 2) return false;
 	RidePlan::NearOpts Opts;
 	RidePlan::NearHit Hit;
 	if (!Plan.NearestOf(X, Z, Opts, Hit) || Hit.Dist > Hit.Half + 4.0 || Hit.Index < 0) return false;
-	std::vector<Part> Parts;
 	if (Hit.Which == 0)
 	{
 		Part P;
 		P.From = 0;
 		P.To = int(Plan.Road.size()) - 1;
 		Parts.push_back(P);
-		return Build(Plan, Parts, Out);
+		return true;
 	}
 	const std::vector<RoadPoint>& Pts = Plan.RoadOf(Hit.Which);
 	const RidePlan::SideRoad* Sd = Plan.SideOf(Hit.Which);
@@ -606,7 +670,13 @@ bool RailFor(const RidePlan& Plan, double X, double Z, Rail& Out)
 	}
 	Parts.push_back(Mine);
 	Parts.insert(Parts.end(), Ahead.begin(), Ahead.end());
-	return Build(Plan, Parts, Out);
+	return true;
+}
+
+bool RailFor(const RidePlan& Plan, double X, double Z, Rail& Out)
+{
+	std::vector<Part> Parts;
+	return PartsFor(Plan, X, Z, Parts) && Build(Plan, Parts, Out);
 }
 
 void FeedersFor(const RidePlan& Plan, const Rail& On, double S, double Along, int Most, const std::vector<std::string>& Have, std::vector<Rail>& Out)
@@ -665,10 +735,13 @@ void FeedersFor(const RidePlan& Plan, const Rail& On, double S, double Along, in
 				if (std::fabs(Pts[K].Along - (Front ? Pts.front().Along : Pts.back().Along)) >= Want) break;
 				K = Front ? K + 1 : K - 1;
 			}
+			std::vector<Part> Parts;
+			if (!PartsFor(Plan, Pts[K].At.X, Pts[K].At.Z, Parts)) continue;
+			const std::string Key = KeyOf(Parts);
+			if (std::find(Keys.begin(), Keys.end(), Key) != Keys.end()) continue;
+			Keys.push_back(Key);
 			Rail Made;
-			if (!RailFor(Plan, Pts[K].At.X, Pts[K].At.Z, Made)) continue;
-			if (std::find(Keys.begin(), Keys.end(), Made.Key) != Keys.end()) continue;
-			Keys.push_back(Made.Key);
+			if (!Build(Plan, Parts, Made)) continue;
 			Made.Feeder = true;
 			Out.push_back(std::move(Made));
 		}
