@@ -556,6 +556,13 @@ private:
 	// First person on any bike (beenster): how far down the view looks and how wide, set so the
 	// grips (and so the gloves on them) sit near the bottom of the picture whatever the bars' height.
 	void FirstPersonAim(const FVector& EyeLocal, double& OutPitch, double& OutFovAdd) const;
+	// [first person] The near clipping plane pushed out in first person (cm; 0 puts the game's own
+	// back), so the collar, neck and chest just under the eyes are cut away and the arms, gloves on
+	// the bars and legs stay (build 177, beenster: "I thought you would only delete the torso").
+	void SetFirstPersonNear(double Cm);
+	void RiderRayTraced(bool bOn);
+	double FpNearSet = 0.0;      // the near plane this pawn set (cm), 0 when it's the game's own
+	double FpNearDefault = -1.0; // the game's own near plane, kept while ours is in
 	double FpPitch = -21.0, FpFovAdd = 0.0;
 	bool bFpAimInit = false;
 	FVector DriveByPos = FVector::ZeroVector, DriveByLook = FVector::ZeroVector;
