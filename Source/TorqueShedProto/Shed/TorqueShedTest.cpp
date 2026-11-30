@@ -1660,6 +1660,15 @@ bool UTorqueShedTest::RunStep(const FString& S)
 		Said(FString::Printf(TEXT("v2fit bay %d %s %s: %s"), TestBay + 1, *P[1], *P[2], Why.IsEmpty() ? TEXT("fits") : *Why));
 		return true;
 	}
+	if (Verb == TEXT("boughtname"))
+	{
+		// [V3 bikes] "boughtname": a bought bike (bay N's, else the first there is) given its class name back, then the
+		// load's rename: logs "... now \"Simon's Ducati Multistrada V4 S\" ...: PASS" (or FAIL, or "not checked").
+		const FString Out = B->TestBoughtName(TestBay);
+		if (Out.EndsWith(TEXT("PASS"))) Said(Out);
+		else Warn(Out);
+		return true;
+	}
 	if (Verb == TEXT("order") && P.Num() >= 2)
 	{
 		Said(W->TestOrder(FName(*P[1])));
