@@ -615,9 +615,12 @@ bool Stream::Look(uint32_t Id, BrainIn& In) const
 		N.Length = SpecOf(O.Kind).Length;
 		N.Shift = O.Shift;
 		N.Out = O.Out;
+		N.Dir = O.Dir == Me->Dir ? 1 : -1;
 		if (O.Dir == Me->Dir && std::fabs(N.Along) < 200.0) In.Same.push_back(N);
 		else if (O.Dir != Me->Dir && N.Along > -50.0 && N.Along < 400.0) In.Oncoming.push_back(N);
 	}
+	const double Keep = R->KeepLeft ? -1.0 : 1.0;
+	const double MyLane = LaneOffset(*R, Me->S, Me->Dir, Me->Kind);
 	for (const Block& B : Blocks)
 	{
 		if (B.Rail != Me->Rail) continue;
@@ -628,7 +631,10 @@ bool Stream::Look(uint32_t Id, BrainIn& In) const
 		N.Length = 2.2;
 		N.Along = (B.S - Me->S) * Me->Dir;
 		N.V = B.V * Me->Dir;
-		if (B.Dir == 0 || B.Dir == Me->Dir)
+		N.Dir = std::fabs(B.V) > 1.0 ? (N.V > 0.0 ? 1 : -1) : (B.Dir == 0 || B.Dir == Me->Dir ? 1 : -1);
+		// (its offset right of the middle is -Left; off this vehicle's lane centre towards the crown)
+		N.Shift = (MyLane - (-B.Left)) * Keep * Me->Dir;
+		if (N.Dir > 0)
 		{
 			if (std::fabs(N.Along) < 200.0) In.Same.push_back(N);
 		}
@@ -650,6 +656,7 @@ void Stream::DriveBrain(Vehicle& V, double Dt)
 	V.Shift = Shift;
 	BrainIn In;
 	if (!Look(V.Id, In)) return;
+	In.Dt = Dt;
 	BrainOut Out;
 	Out.TargetV = std::min(V.Bend, V.Pace * In.Limit);
 	Brains[size_t(V.Kind)](In, Out);
