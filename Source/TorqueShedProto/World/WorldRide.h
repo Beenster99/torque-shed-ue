@@ -253,7 +253,7 @@ struct RideMesh
 	};
 	std::vector<Label> Labels;
 	bool Any() const { return Vertices() > 0 || (Stone && Stone->Vertices() > 0) || (Masonry && Masonry->Vertices() > 0) || (Render && Render->Vertices() > 0) || (Roofing && Roofing->Vertices() > 0) || (Brickwork && Brickwork->Vertices() > 0) || (Night && Night->Vertices() > 0)
-		|| (Signals && Signals->Vertices() > 0) || (Signs && Signs->Vertices() > 0); }
+		|| (Signals && Signals->Vertices() > 0) || (Signs && Signs->Vertices() > 0) || (Paint && Paint->Vertices() > 0); }
 	// With a square of ground: its grass and trees (RidePlan::PlantsTile), empty for none.
 	std::vector<RidePlant> Plants;
 	// With a square of ground: the sheep and cattle in its fields (RidePlan::AnimalsTile).
@@ -272,6 +272,11 @@ struct RideMesh
 	// the field runs to the tarmac's worn edge with no strip of another grass between (beenster: "remove
 	// this edge and blend the topology of the countryside to the edge of the road"). Null for none.
 	std::shared_ptr<RideMesh> Turf;
+	// [Nov 30] The kits' painted and plain parts (warehouses, farm buildings and their yards' props: doors,
+	// frames, vehicles, skips) in M_RidePaint, the vertex colour as it is. In the road's material they took its
+	// verge mottle, a marbled noise on every door (beenster on 177, Little Langdale: "odd materials"). Null for none.
+	std::shared_ptr<RideMesh> Paint;
+	RideMesh& PaintOf() { return SubOf(Paint, OriginX, OriginZ); }
 };
 
 // [OSM stage 2] Plain shapes for what stands by the road and on the skyline, made in code into a

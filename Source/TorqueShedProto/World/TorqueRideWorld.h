@@ -277,6 +277,7 @@ private:
 	// [OSM stage 3] Roofs (M_RideRoof: slate, stone slate, tile, thatch or sheet by the vertex alpha) and brick walls (M_RideBrick).
 	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> RoofMaterial;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> BrickMaterial;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> PaintMaterial;   // [Nov 30] M_RidePaint: the kits' painted parts
 	UPROPERTY(Transient) TMap<uint32, TObjectPtr<UMaterialInterface>> Tinted;
 	UMaterialInterface* TintedOf(UMaterialInterface* Base, uint32 Which, const TorqueWorld::Tint& By);
 	// The kit: the grass's species and the trees', and which of them each of the plan's kinds uses
