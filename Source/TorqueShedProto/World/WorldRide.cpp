@@ -3458,6 +3458,9 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 		Portal[3] = {0.34f, 0.33f, 0.3f}, Grass[3] = {0.088f, 0.105f, 0.04f};
 	static constexpr float Yellow[3] = {0.78f, 0.52f, 0.03f};   // [OSM stage 5D] no-parking lines
 	static constexpr double YellowReach = 12.0;
+	// [road edges, Nov 30] (the edge lines' paint: the same white as Paint, so the rule checker reads it as paint, but its
+	// own array, so Put knows it for its wear)
+	static constexpr float EdgePaint[3] = {0.83f, 0.83f, 0.75f};
 	static constexpr float RedLine[3] = {0.55f, 0.04f, 0.03f};   // [OSM stage 5D] no stopping
 	static constexpr float KerbStone[3] = {0.16f, 0.16f, 0.15f}, Paving[3] = {0.12f, 0.118f, 0.11f};   // [OSM stage 5D]
 	static constexpr double BayDeepest = 2.0, BayLong = 6.0;       // marked parking bays (m)
@@ -3677,14 +3680,19 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 		const double Inside = std::clamp(-Tilt / 0.03, 0.0, 1.0), Outside = std::clamp(Tilt / 0.03, 0.0, 1.0);
 		return float(0.9 * Edge * (0.8 + 0.2 * Inside - 0.3 * Outside));
 	};
-	const auto Put = [&Into, &Out, &Settle, &AlongBase, &StandsAt, CircuitTrack](const Row& R, double Off, double Lift, const float* Colour)
+	// [road edges, Nov 30] (beenster: "B roads often have a white line on each side, although this is often very faded
+	// or patchy". How worn this bit of road's white lines are, 0 fresh .. 1 almost gone: the centre's and the edges'.
+	// The paint's vertex alpha carries one less it (the puddles read alpha only on the tarmac) and M_RideRoad wears
+	// the paint away in patches by it, the tarmac's scan showing through)
+	double PaintWear[2] = {0.0, 0.0};
+	const auto Put = [&Into, &Out, &Settle, &AlongBase, &StandsAt, &PaintWear, CircuitTrack](const Row& R, double Off, double Lift, const float* Colour)
 	{
 		// (Off is to the left of the middle)
 		RideMesh& M = *Into;
 		if (&M == &Out)
 		{
 			M.Alpha.resize(M.Vertices(), 1.0f);
-			M.Alpha.push_back(StandsAt(R, Off));
+			M.Alpha.push_back(Colour == EdgePaint ? float(1.0 - PaintWear[1]) : Colour == Paint ? float(1.0 - PaintWear[0]) : StandsAt(R, Off));
 			// [circuits, build 169] (a circuit's track: its UV1 metres to the left of the racing line, and how hard
 			// riders brake there, for M_RideRoad's rubbered line and braking marks; 1000 where none)
 			if (CircuitTrack)
@@ -4339,6 +4347,20 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			Gravel = Mine->Gravel;
 			Setts = Mine->Setts;
 		}
+		{
+			// [road edges, Nov 30] (the lines' wear by the road's class: an A road's kept up, a B road's and a lane's
+			// faded; in stretches of about 120 m, by the place (the same whichever way it is ridden), one in five
+			// freshly painted and the rest anywhere from a little to very worn)
+			const RoadFact* WearFact = Which == 0 ? FactAt((A.Along + B.Along) * 0.5) : nullptr;
+			const std::string WearClass = WearFact != nullptr ? WearFact->Class : (Which != 0 && Mine != nullptr && Mine->Edge >= 0 ? Area.Roads.ClassOf(Mine->Edge) : std::string());
+			const double WearBase = WearClass == "motorway" ? 0.1 : WearClass == "trunk" || WearClass == "primary" ? 0.25 : WearClass == "secondary" ? 0.55 : 0.62;
+			const P2 WearMid = (A.At + B.At) * 0.5;
+			const double WearX = std::floor(WearMid.X / 120.0), WearZ = std::floor(WearMid.Z / 120.0);
+			const double WearFresh = RideSceneBits::Chance(WearX, WearZ, 131), WearSpread = RideSceneBits::Chance(WearX, WearZ, 132);
+			const double WearEdge = WearFresh < 0.2 ? WearBase * 0.25 : std::clamp(WearBase * (0.7 + 0.7 * WearSpread), 0.0, 0.92);
+			PaintWear[1] = WearEdge;
+			PaintWear[0] = WearEdge * 0.45;   // (the centre line repainted more often, and needed to read)
+		}
 		// ([paint, Nov 18] beenster: "paint the roads with lines": the lines are no longer strips laid 1.5 cm over
 		// the road but painted into its tarmac, the tarmac cut where each one runs and that piece drawn in
 		// the paint's colour, flush, so nothing stands proud (the bike rides over them flat) and nothing is
@@ -4474,7 +4496,10 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			// ([OSM stage 5D] none along a town street's kerbs)
 			// ([junction priority] nor any of the ride's own lines across a through road it gives way to)
 			const bool AcrossThrough = Which == 0 && (LinesStopAt(A.Along) || LinesStopAt(B.Along));
-			if (Half >= 2.95 && !(StreetRow[K] != 0 && StreetRow[K + 1] != 0) && !AcrossThrough)
+			// ([road edges, Nov 30] and on a B road down to 5 m wide, where the map has it narrower than the rule's 6 m)
+			const bool BRoad = Which == 0 ? (FactAt((A.Along + B.Along) * 0.5) != nullptr && FactAt((A.Along + B.Along) * 0.5)->Class == "secondary")
+				: (Mine != nullptr && Mine->Edge >= 0 && Area.Roads.ClassOf(Mine->Edge) == "secondary");
+			if ((Half >= 2.95 || (BRoad && Half >= 2.5)) && !(StreetRow[K] != 0 && StreetRow[K + 1] != 0) && !AcrossThrough)
 			{
 				for (double Side : {1.0, -1.0})
 				{
@@ -4485,7 +4510,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 					// ([road rulebook D6] 1012.1: 100 mm wide, its outer side 225 mm in from the edge as seen, past the worn grass)
 					const double In = RoadX::EdgeWorn + RoadX::EdgeLineIn + RoadX::EdgeLineHalfWidth;
 					const double Ia = Hard ? A.Half - A.Shoulder : A.Half - In, Ib = Hard ? B.Half - B.Shoulder : B.Half - In, W = Hard ? 0.1 : RoadX::EdgeLineHalfWidth;
-					AlongEdge(Side, 0.0, 1.0, Ia, Ib, W, Paint);
+					AlongEdge(Side, 0.0, 1.0, Ia, Ib, W, Hard ? Paint : EdgePaint);
 				}
 			}
 			// [OSM stage 5D] Double yellow lines along a town street's kerbs near a junction (no parking
@@ -5892,9 +5917,38 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 	if (!Out.Uv1.empty()) Out.Uv1.resize(Out.Vertices() * 2, 1e3f);   // ([circuits, build 169] and the racing line's, 1000 none)
 	// [road edges, Nov 18] The country shoulders' turf, as the land draws its own ground: the land's colour
 	// there, its UVs the world's metres over 8.
+	std::unordered_map<long long, std::array<float, 3>> Colours;
+	// [road edges, Nov 30] (beenster on 176 near Fenstanton: "the fade through is far too visible, poorly matched on
+	// colour". The grass M_RideRoad draws over the road's worn edge was always the plain lawn's, a bright green
+	// strip between the grey tarmac and a field the land draws gold, straw or olive by its cover. Now each vertex of
+	// that band (its colour on the verge's key line, Verge to VergeGrass, the whole junctions' and rings' too)
+	// carries the land's own colour there, relative to plain grass's (as M_RideLandScan tints by it): red and blue
+	// in UV1, green over 4 in its alpha (which only the tarmac's puddles read). M_RideRoad grades the grass by it
+	// exactly as the land does, so the road's grass and the field's meet unseen.)
+	{
+		static constexpr float VergeFrom[3] = {0.072f, 0.078f, 0.045f}, VergeTo[3] = {0.10f, 0.16f, 0.03f};
+		static constexpr double PlainGrass[3] = {0.10616, 0.16364, 0.03026};   // (lin(92, 112, 52): M_RideLandScan's plain grass)
+		const double VSpan[3] = {VergeTo[0] - VergeFrom[0], VergeTo[1] - VergeFrom[1], VergeTo[2] - VergeFrom[2]};
+		const double VSpan2 = VSpan[0] * VSpan[0] + VSpan[1] * VSpan[1] + VSpan[2] * VSpan[2];
+		const size_t VergeVerts = Out.Vertices();
+		for (size_t Vi = 0; Vi < VergeVerts && Out.Col.size() >= VergeVerts * 3; ++Vi)
+		{
+			const float* Vc = &Out.Col[Vi * 3];
+			const double Tv = ((Vc[0] - VergeFrom[0]) * VSpan[0] + (Vc[1] - VergeFrom[1]) * VSpan[1] + (Vc[2] - VergeFrom[2]) * VSpan[2]) / VSpan2;
+			if (Tv < -0.05 || Tv > 1.05) continue;
+			const double Ex = Vc[0] - (VergeFrom[0] + VSpan[0] * Tv), Ey = Vc[1] - (VergeFrom[1] + VSpan[1] * Tv), Ez = Vc[2] - (VergeFrom[2] + VSpan[2] * Tv);
+			if (Ex * Ex + Ey * Ey + Ez * Ez > 0.003 * 0.003) continue;
+			if (Out.Alpha.size() < VergeVerts) Out.Alpha.resize(VergeVerts, 1.0f);
+			if (Out.Uv1.size() < VergeVerts * 2) Out.Uv1.resize(VergeVerts * 2, 1e3f);
+			float CoverHere[3] = {0.0f, 0.0f, 0.0f};
+			LandColourDrawnAt(Out.OriginX + double(Out.Pos[Vi * 3]), Out.OriginZ + double(Out.Pos[Vi * 3 + 2]), CoverHere, &Colours);
+			Out.Uv1[Vi * 2] = float(std::clamp(double(CoverHere[0]) / PlainGrass[0], 0.05, 8.0));
+			Out.Uv1[Vi * 2 + 1] = float(std::clamp(double(CoverHere[2]) / PlainGrass[2], 0.05, 8.0));
+			Out.Alpha[Vi] = float(std::clamp(double(CoverHere[1]) / PlainGrass[1] * 0.25, 0.0, 1.0));
+		}
+	}
 	if (TurfMesh->Vertices() > 0)
 	{
-		std::unordered_map<long long, std::array<float, 3>> Colours;
 		RideMesh& T = *TurfMesh;
 		for (size_t V = 0; V < T.Vertices(); ++V)
 		{

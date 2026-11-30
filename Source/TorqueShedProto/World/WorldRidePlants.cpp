@@ -407,6 +407,71 @@ void RidePlan::PlantsTile(double X0, double Z0, double Size, int Cells, const Ri
 			Put(CarpetGreen, X, Z, H3 * Pi2, std::fmin(0.75 + 0.15 * H1, (D - 0.05) / CarpetRadius), 0.02, true, 0.0, 0.0, false);
 		});
 
+		// [road edges, Nov 30] (beenster on 176: "maybe add some grass plants to help blur the line") The verge's fringe:
+		// small cut tufts right along the tarmac's edge, from a hand's breadth over it to 0.45 m out, where the clumps
+		// below and the mats above leave a bare band. Laid walking each road's own edge (a few candidates a metre a
+		// side, so it costs next to nothing to place), in loose runs along it (a few metres of tufts, then a gap, by a
+		// slow noise), thinner further out where the clumps take over. None on a bridge or in a tunnel, a town street
+		// (its kerb), within 14 m of a junction's middle (its corners' tarmac is the junction's, not a road's edge), on
+		// another road's tarmac, or where nothing grows. The verge's own instanced tufts, culled and drawn as every
+		// other plant is.
+		{
+			Rect Box;
+			Box.X0 = X0 - 2.0; Box.Z0 = Z0 - 2.0; Box.X1 = X0 + Size + 2.0; Box.Z1 = Z0 + Size + 2.0;
+			const std::vector<int> FringeRoads = RoadsNear(Box, false);
+			std::vector<P2> FringeJunctions;
+			if (!FringeRoads.empty())
+				for (const JunctionPlace& Jp : JunctionPlaces)
+					if (Jp.At.X > Box.X0 - 16.0 && Jp.At.X < Box.X1 + 16.0 && Jp.At.Z > Box.Z0 - 16.0 && Jp.At.Z < Box.Z1 + 16.0) FringeJunctions.push_back(Jp.At);
+			constexpr double FringeStep = 0.3;
+			for (const int W : FringeRoads)
+			{
+				const std::vector<RoadPoint>& Pts = RoadOf(W);
+				for (size_t K = 0; K + 1 < Pts.size(); ++K)
+				{
+					const RoadPoint& P = Pts[K];
+					const RoadPoint& Q = Pts[K + 1];
+					if (P.Bridge || P.Tunnel || Q.Bridge || Q.Tunnel) continue;
+					if (W == 0 && !BuiltUp.empty() && BuiltUp[std::min(K, BuiltUp.size() - 1)] != 0) continue;
+					const double Len = P.At.DistanceTo(Q.At);
+					if (Len < 1e-6) continue;
+					const double FringeReach = std::fmax(P.Half, Q.Half) + 1.0;
+					if (std::fmax(P.At.X, Q.At.X) + FringeReach < X0 || std::fmin(P.At.X, Q.At.X) - FringeReach > X0 + Size
+						|| std::fmax(P.At.Z, Q.At.Z) + FringeReach < Z0 || std::fmin(P.At.Z, Q.At.Z) - FringeReach > Z0 + Size) continue;
+					const double Dx = (Q.At.X - P.At.X) / Len, Dz = (Q.At.Z - P.At.Z) / Len;
+					const int64_t S0 = static_cast<int64_t>(std::ceil(P.Along / FringeStep)), S1 = static_cast<int64_t>(std::ceil(Q.Along / FringeStep));
+					for (int64_t St = S0; St < S1; ++St)
+						for (int Side = -1; Side <= 1; Side += 2)
+						{
+							const uint32_t Salt = 3500u + uint32_t(W & 0xffff) * 2u + (Side > 0 ? 1u : 0u);
+							const double H1 = Hash(St, W, Salt), H2 = Hash(St, W, Salt + 101u), H3 = Hash(St, W, Salt + 202u), H4 = Hash(St, W, Salt + 303u);
+							if (H1 > Keep) continue;
+							const double Along = (double(St) + H4) * FringeStep;
+							const double T = std::clamp((Along - P.Along) / std::fmax(1e-6, Q.Along - P.Along), 0.0, 1.0);
+							const double Half = P.Half + (Q.Half - P.Half) * T;
+							const double Lean = -0.08 + 0.53 * H2 * H2;   // (more of them near the tarmac than out)
+							const double X = P.At.X + (Q.At.X - P.At.X) * T + Side * Dz * (Half + Lean), Z = P.At.Z + (Q.At.Z - P.At.Z) * T - Side * Dx * (Half + Lean);
+							if (X < X0 || X >= X0 + Size || Z < Z0 || Z >= Z0 + Size) continue;
+							bool AtJunction = false;
+							for (const P2& J : FringeJunctions) AtJunction = AtJunction || (std::fabs(J.X - X) < 14.0 && std::fabs(J.Z - Z) < 14.0 && std::hypot(J.X - X, J.Z - Z) < 14.0);
+							if (AtJunction) continue;
+							// (in runs along the road, and fewer out from the edge)
+							const double Run = Fbm(X, Z, 6.0, 3600u);
+							if (H3 >= Smooth(0.36, 0.6, Run) * (0.9 - 0.5 * Smooth(0.2, 0.45, Lean))) continue;
+							const Here H = Look(X, Z);
+							if (!H.Ok || H.Cover == CForest) continue;
+							if (H.Cover == CCrop && H3 > 0.7 * Smooth(0.36, 0.6, Run)) continue;
+							// (not on another road's tarmac: where two roads meet, this edge runs into the other)
+							NearOpts Opts;
+							NearHit Hit;
+							if (NearestOf(X, Z, Opts, Hit) && Hit.Dist - Hit.Half < -0.1) continue;
+							const double Scale = Lean < 0.05 ? 0.3 + 0.2 * H3 : 0.36 + 0.3 * H3;   // (the ones over the tarmac's lip the smallest)
+							Put(H2 < 0.5 ? TuftA : TuftB, X, Z, H4 * Pi2, Scale, 0.015, false, 0.0, 0.0, false);
+						}
+				}
+			}
+		}
+
 		// Grass clumps, the main cover, within 58 m of a road.
 		Scatter(0.6, 58.0, 4000u, 1.0, [&](double X, double Z, double D, double H1, double H2, double H3)
 		{

@@ -3949,12 +3949,12 @@ int main(int Argc, char** Argv)
 							double(Mesh.Col[V * 3]), double(Mesh.Col[V * 3 + 1]), double(Mesh.Col[V * 3 + 2]));
 						Lines += Buf;
 						// ([circuits, build 169] a circuit track's vertices with their UVs too, to WORLD_RIDE_MESH.road:
-						// x z y r g b u0 v0 u1 v1, for the racing line's pictures)
+						// x z y r g b u0 v0 u1 v1 alpha, for the racing line's pictures; [road edges, Nov 30] and the verge's land colour)
 						if (Sub == &Piece && Mesh.Uv1.size() >= Mesh.Vertices() * 2)
 						{
-							std::snprintf(Buf, sizeof(Buf), "%.3f %.3f %.3f %.4f %.4f %.4f %.4f %.4f %.3f %.3f\n", Mesh.OriginX + Mesh.Pos[V * 3] - Centre.X, Mesh.OriginZ + Mesh.Pos[V * 3 + 2] - Centre.Z,
+							std::snprintf(Buf, sizeof(Buf), "%.3f %.3f %.3f %.4f %.4f %.4f %.4f %.4f %.3f %.3f %.3f\n", Mesh.OriginX + Mesh.Pos[V * 3] - Centre.X, Mesh.OriginZ + Mesh.Pos[V * 3 + 2] - Centre.Z,
 								double(Mesh.Pos[V * 3 + 1]), double(Mesh.Col[V * 3]), double(Mesh.Col[V * 3 + 1]), double(Mesh.Col[V * 3 + 2]), double(Mesh.Uv[V * 2]), double(Mesh.Uv[V * 2 + 1]),
-								double(Mesh.Uv1[V * 2]), double(Mesh.Uv1[V * 2 + 1]));
+								double(Mesh.Uv1[V * 2]), double(Mesh.Uv1[V * 2 + 1]), Mesh.Alpha.size() > V ? double(Mesh.Alpha[V]) : 1.0);
 							RoadUvText += Buf;
 						}
 					}
