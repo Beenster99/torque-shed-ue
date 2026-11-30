@@ -25,6 +25,8 @@
 //                         sprayed with the gun (primer, gloss red, clear lacquer), the gun refused on the
 //                         tank (off the hooks), the can on it, and the exhaust back on (alone, it quits at the end)
 //   bay:<n>               the steps after work on bay n's bike (1-4; 1 to start with)
+//   boughtname            [V3 bikes] a bought bike (bay n's, else the first) named by its class again, then the load's
+//                         rename by model: logs PASS when it reads "<who>'s <model name>"
 //   wheel:rig|home        take hold of the bay's bike, walk it onto the dyno's rig or back to its bay, let go
 //   strap:<0-3>           the work button at that strap post on the rig (does it up, or undoes it)
 //   fan:on|off, lights:on|off, switch:fan|lights   the dyno room's switches by the door (F)
