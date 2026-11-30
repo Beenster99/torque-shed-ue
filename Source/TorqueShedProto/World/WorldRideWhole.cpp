@@ -1327,6 +1327,16 @@ double RidePlan::WholeCut(int Which, int End) const
 	return It == WholeEnds.end() ? 0.0 : It->second.second;
 }
 
+bool RidePlan::WholeRingFailed(int Ji) const
+{
+	// ([stage 7] a roundabout planned whole whose piece then can't be drawn from its roads as laid (an arm's mouth still on
+	// the ring, RingPiece): its roads drawn the old way, not hidden for a piece that never comes, holes of 20-35 m, Liverpool.
+	// WHOLE_RINGDRAWOLD: hidden as before)
+	static const bool DrawOld = WhyOn("WHOLE_RINGDRAWOLD");
+	if (DrawOld || Net == nullptr || Ji < 0 || size_t(Ji) >= JunctionPlaces.size() || !JunctionPlaces[size_t(Ji)].Made) return false;
+	return WholeShapeOf(Ji) == nullptr;
+}
+
 bool RidePlan::JunctionPasses(int Place) const
 {
 	if (!WholeJunctions || Place < 0 || size_t(Place) >= JunctionPlaces.size() || size_t(Place) >= WholeOf.size()) return false;
