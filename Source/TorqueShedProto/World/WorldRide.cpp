@@ -3469,7 +3469,9 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 	if (Which < 0 || Which >= RoadCount()) return;
 	const SideRoad* Mine = Which > 0 ? SideOf(Which) : nullptr;
 	if (Which > 0 && Mine == nullptr) return;
-	if (WholeHidden(Which)) return;   // [smooth junctions stage 3] (wholly inside a junction built whole: its piece covers it)
+	if (WholeHidden(Which) && !WholeRingFailed(WholeInside.at(Which))) return;   // [smooth junctions stage 3] (wholly inside a junction built whole: its piece covers it)
+	// ([stage 7] cut back for a junction built whole, unless it is a ring whose piece failed)
+	const auto DrawCut = [this, Which](int End) { return WholeRingFailed(WholeAt(Which, End)) ? 0.0 : WholeCut(Which, End); };
 	const std::vector<RoadPoint>& Pts = RoadOf(Which);
 	First = std::max(0, First);
 	Last = std::min(int(Pts.size()) - 1, Last);
@@ -3486,8 +3488,8 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 	};
 	double PaintFrom = Which == 0 ? -1.0 : ThroughEnd(0), PaintTo = Which == 0 ? 1e18 : Mine->Length - ThroughEnd(1);
 	// [smooth junctions stage 3] (at a junction built whole, on to its mouth: its piece paints on from there)
-	if (Which > 0 && WholeCut(Which, 0) > 0.0) PaintFrom = WholeCut(Which, 0);
-	if (Which > 0 && WholeCut(Which, 1) > 0.0) PaintTo = Mine->Length - WholeCut(Which, 1);
+	if (Which > 0 && DrawCut(0) > 0.0) PaintFrom = DrawCut(0);
+	if (Which > 0 && DrawCut(1) > 0.0) PaintTo = Mine->Length - DrawCut(1);
 	// (the Godot game's colours, linear: tarmac, the verge (worn grass and grit: the Godot gravel read as a pale
 	// band beside the road in build 140), paint)
 	// [build 147] (and the verge's grass: the shoulder runs from grit at the tarmac's edge to grass, which
@@ -3581,7 +3583,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			return R;
 		};
 		// ([smooth junctions 4b] the ride's road's the same way, round a ring built whole)
-		const double CutA = Which > 0 ? WholeCut(Which, 0) : (KeepFrom > -1e17 ? KeepFrom : 0.0), CutB = Which > 0 ? WholeCut(Which, 1) : (KeepTo < 1e17 ? Long - KeepTo : 0.0);
+		const double CutA = Which > 0 ? DrawCut(0) : (KeepFrom > -1e17 ? KeepFrom : 0.0), CutB = Which > 0 ? DrawCut(1) : (KeepTo < 1e17 ? Long - KeepTo : 0.0);
 		if (CutA > 0.0 && Rows.front().Along < CutA)
 		{
 			size_t Drop = 0;
