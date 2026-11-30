@@ -39,9 +39,14 @@ int TrafficRide(const RidePlan& Plan)
 	std::printf("traffic: the ride's rail %.1f km, %d points (%d one way, %d in junctions, %d built up)\n", (R.SMax() - R.SMin()) / 1000.0, int(R.Pts.size()), OneWay,
 		Junction, Busy);
 	// [stage 4] its stops
-	int Kinds[4] = {0, 0, 0, 0};
-	for (const RailStop& St : R.Stops) ++Kinds[int(St.Kind)];
-	std::printf("traffic: the ride's rail's stops: %d give way, %d lights, %d roundabout entries, %d right turns across\n", Kinds[0], Kinds[1], Kinds[2], Kinds[3]);
+	int Kinds[6] = {0, 0, 0, 0, 0, 0}, Turns = 0;
+	for (const RailStop& St : R.Stops)
+	{
+		++Kinds[int(St.Kind)];
+		Turns += St.Turn != 0;
+	}
+	std::printf("traffic: the ride's rail's stops: %d give way, %d lights, %d roundabout entries, %d right turns across, %d left turns off (%d indicated), %d level crossing lines\n",
+		Kinds[0], Kinds[1], Kinds[2], Kinds[3], Kinds[4], Turns, Kinds[5]);
 	int Notes = 0;
 	T.Checks.Note = [&](const char* What, const Vehicle& A, const Vehicle& B) {
 		if (++Notes > 12) return;
@@ -56,7 +61,7 @@ int TrafficRide(const RidePlan& Plan)
 	Riders[0].Id = 1;
 	T.SetRiderRail(1, RoadId);
 	double S = R.SMin() + 5.0, Tm = 0.0, MostOut = 0.0, SumOut = 0.0;
-	int Steps = 0, FeedersMade = 0, OnFeeders = 0, FeederStops = 0;
+	int Steps = 0, FeedersMade = 0, OnFeeders = 0, FeederStops = 0, DualHalves = 0;
 	double FedAt = -1e9, FeedMs = 0.0;
 	const double Dt = 0.1;
 	while (S < R.SMax() - 5.0)
@@ -73,6 +78,9 @@ int TrafficRide(const RidePlan& Plan)
 			FeedMs = std::max(FeedMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - T0).count());
 			for (Rail& F : Made)
 			{
+				int Ow = 0;
+				for (const RailPoint& P : F.Pts) Ow += P.OneWay != 0;
+				DualHalves += Ow * 2 > int(F.Pts.size()) ? 1 : 0;
 				FeederStops += int(F.Stops.size());
 				T.AddRail(std::move(F));
 				++FeedersMade;
@@ -116,6 +124,9 @@ int TrafficRide(const RidePlan& Plan)
 		"went over on red %d, crashes between rails %d, longest wait %.0f s\n", FeedersMade, FeedMs, FeederStops, 100.0 * OnFeeders / std::max(1.0, SumOut), C.GaveWay,
 		C.StoppedAtRed, C.RanRed, C.Collisions, C.LongestWait);
 	Fails += (C.RanRed > 0) + (C.Collisions > 0) + (C.LongestWait > 120.0);
+	std::printf("traffic: %d of the side roads' rails are mostly one way (a dual's other half, or one-way streets)\n", DualHalves);
+	std::printf("traffic: single track: pulled over %d times, squeezed %d steps (worst %.2f m short)\n", C.PulledOver, C.Squeezed, C.WorstSqueeze);
+	Fails += C.WorstSqueeze > 0.3;
 	// Rails for riders roaming off the ride: the middle of some of the roads beside it.
 	int Made = 0, Tried = 0;
 	double Longest = 0.0;

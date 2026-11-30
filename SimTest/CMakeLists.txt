@@ -334,8 +334,9 @@ endif()
 # [AI traffic] The traffic's core (Traffic/TrafficCore.h) on made-up roads: lanes, gaps, paces, the settings, the cap,
 # a biker's brain, co-op snapshots.
 set(TRAFFIC ${CMAKE_CURRENT_SOURCE_DIR}/../Source/TorqueShedProto/Traffic)
-add_executable(traffic_test traffic_test.cpp ${TRAFFIC}/TrafficCore.cpp)
-target_include_directories(traffic_test PRIVATE ${TRAFFIC})
+add_executable(traffic_test traffic_test.cpp ${TRAFFIC}/TrafficCore.cpp ${TRAFFIC}/TrafficLooks.cpp ${TRAFFIC}/../Fit/FitJson.cpp)
+target_include_directories(traffic_test PRIVATE ${TRAFFIC} ${TRAFFIC}/..)
+target_compile_definitions(traffic_test PRIVATE TORQUE_SIMTEST="${CMAKE_CURRENT_SOURCE_DIR}")   # [stage 5] (traffic.json)
 if(MSVC)
   target_compile_options(traffic_test PRIVATE /W4)
 else()

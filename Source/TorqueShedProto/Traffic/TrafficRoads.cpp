@@ -328,6 +328,18 @@ double BackTo(const Rail& R, double S, int Dir, double X, double Z, double Dist)
 	return NaN;
 }
 
+// Which way the rail turns past S going Dir (over Ahead m): -1 left, +1 right, 0 on about straight.
+int TurnOf(const Rail& R, double S, int Dir, double Ahead)
+{
+	const double S2 = std::max(R.SMin(), std::min(R.SMax(), S + Dir * Ahead));
+	const Rail::Sample A = R.At(S), B = R.At(S2);
+	const double Ax = A.Fx * Dir, Az = A.Fz * Dir, Bx = B.Fx * Dir, Bz = B.Fz * Dir;
+	const double Cross = Ax * Bz - Az * Bx;   // (+ a right turn: x east, z south)
+	const double Dot = Ax * Bx + Az * Bz;
+	if (Dot > std::cos(0.6)) return 0;
+	return Cross > 0.0 ? 1 : -1;
+}
+
 void AddStops(const RidePlan& Plan, Rail& Out)
 {
 	const TorqueWorld::Region& G = Plan.Area.Roads;
@@ -416,6 +428,7 @@ void AddStops(const RidePlan& Plan, Rail& Out)
 				St.Z = Centre.Z;
 				St.Start = std::fmod(Start + (std::fabs(Gx) > std::fabs(Gz) ? SignalCycle * 0.5 : 0.0), SignalCycle);
 				St.Junction = Key;
+				St.Turn = TurnOf(Out, S, Dir, Stop * 2.0 + 10.0);
 				Out.Stops.push_back(St);
 				Any = true;
 			}
@@ -427,6 +440,27 @@ void AddStops(const RidePlan& Plan, Rail& Out)
 			if (L.DistanceTo(At) < 35.0) return true;
 		return false;
 	};
+
+	// [stage 7] Level crossings: a line each side, back from the rails' bed (stopped at while it warns of a train).
+	for (const RidePlan::LevelCrossing& C : Plan.LevelCrossings)
+	{
+		if (!InBox(C.Mid, 40.0)) continue;
+		const double Back = RidePlan::RailBedHalf + C.Spread * 0.5 + 2.0;
+		for (const double Sc : Passes(Out, Grid, C.Mid.X, C.Mid.Z, C.Half + 6.0))
+			for (const int Dir : {1, -1})
+			{
+				const double S = BackTo(Out, Sc, Dir, C.Mid.X, C.Mid.Z, Back);
+				if (std::isnan(S) || !Way(S, Dir)) continue;
+				RailStop St;
+				St.S = S;
+				St.Dir = Dir;
+				St.Kind = EStop::Crossing;
+				St.X = C.Mid.X;
+				St.Z = C.Mid.Z;
+				St.Junction = C.Key;
+				Out.Stops.push_back(St);
+			}
+	}
 
 	// 2. Roundabouts: give way to the ring where the rail joins it.
 	for (size_t Ri = 0; Ri < Plan.RoadRings.size(); ++Ri)
@@ -502,6 +536,11 @@ void AddStops(const RidePlan& Plan, Rail& Out)
 				St.Z = J.At.Z;
 				St.Clear = std::max(5.0, J.Span * 0.5 + 3.0) + MajorHalf * 0.5;
 				St.Junction = Key;
+				{
+					const P2 Go(-Ain.X, -Ain.Z);
+					const double Cr = Go.X * Aout.Z - Go.Z * Aout.X;   // (+ a right turn: x east, z south)
+					St.Turn = Go.X * Aout.X + Go.Z * Aout.Z > std::cos(0.6) ? 0 : (Cr > 0.0 ? 1 : -1);
+				}
 				if (!InThrough || !AnyThrough)
 				{
 					// From a lesser road (or one where none is greater): its give-way line at the through road's edge.
@@ -516,11 +555,13 @@ void AddStops(const RidePlan& Plan, Rail& Out)
 					const P2 Go(-Ain.X, -Ain.Z);
 					const double Cross = Go.X * Aout.Z - Go.Z * Aout.X;   // (+ a right turn: x east, z south)
 					const bool Far = Out.KeepLeft ? Cross > 0.3 : Cross < -0.3;
-					if (!Far) continue;
-					const double S = BackTo(Out, Sc, Dir, J.At.X, J.At.Z, 1.5);
+					const bool NearSide = Out.KeepLeft ? Cross < -0.3 : Cross > 0.3;
+					if (!Far && !NearSide) continue;
+					const double S = BackTo(Out, Sc, Dir, J.At.X, J.At.Z, Far ? 1.5 : Reach * 0.5);
 					if (std::isnan(S)) continue;
 					St.S = S;
-					St.Kind = EStop::TurnAcross;
+					// (to the near side it only indicates: nothing to cross)
+					St.Kind = Far ? EStop::TurnAcross : EStop::Signal;
 				}
 				else
 					continue;
@@ -713,6 +754,39 @@ void FeedersFor(const RidePlan& Plan, const Rail& On, double S, double Along, in
 	}
 	std::sort(Cands.begin(), Cands.end(), [](const Cand& A, const Cand& B) { return A.From < B.From; });
 	std::vector<std::string> Keys = Have;
+	// [stage 7] A dual carriageway's other half (its traffic the other way, across the central reservation): from a
+	// one-way stretch of it near S, looked for on its offside.
+	for (double D = 0.0; D <= std::min(Along, 600.0) && int(Out.size()) < Most; D += 150.0)
+		for (const int Sd : {1, -1})
+		{
+			if (D == 0.0 && Sd < 0) continue;
+			const double At = S + Sd * D;
+			if (At < On.SMin() || At > On.SMax()) continue;
+			const Rail::Sample A = On.At(At);
+			if (A.OneWay == 0 || int(Out.size()) >= Most) continue;
+			const double Hx = A.Fx * A.OneWay, Hz = A.Fz * A.OneWay;
+			const double Off = On.KeepLeft ? 1.0 : -1.0;   // (its offside: the right where they keep left)
+			for (const double Far : {A.Half + 4.0, A.Half + 9.0, A.Half + 16.0, A.Half + 26.0})
+			{
+				const double Px = A.X - Hz * Far * Off, Pz = A.Z + Hx * Far * Off;
+				std::vector<Part> Parts;
+				if (!PartsFor(Plan, Px, Pz, Parts)) continue;
+				const std::string Key = KeyOf(Parts);
+				if (std::find(Keys.begin(), Keys.end(), Key) != Keys.end()) break;
+				Rail Made;
+				if (!Build(Plan, Parts, Made)) continue;
+				// (one way, the other way: the other half)
+				double Ms = 0.0, Ml = 0.0;
+				if (!Made.Project(Px, Pz, 6.0, Ms, Ml)) continue;
+				const Rail::Sample B = Made.At(Ms);
+				if (B.OneWay == 0 || (B.Fx * B.OneWay) * Hx + (B.Fz * B.OneWay) * Hz > -0.5) continue;
+				Keys.push_back(Key);
+				Made.Feeder = true;
+				Made.Pair = true;
+				Out.push_back(std::move(Made));
+				break;
+			}
+		}
 	for (const Cand& C : Cands)
 	{
 		for (const RidePlan::JunctionArm& A : C.J->Arms)

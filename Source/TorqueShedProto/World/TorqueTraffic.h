@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "Traffic/TrafficCore.h"   // (the full types: the generated code instantiates the vectors' destructors, MSVC C2036)
+#include "Traffic/TrafficLooks.h"
 
 #include "TorqueTraffic.generated.h"
 
@@ -108,7 +109,15 @@ private:
 	struct FSize { double HalfLong = 2.2, HalfWide = 0.9, Height = 1.5; };
 	std::unordered_map<uint32_t, FSize> Sizes;   // by vehicle id: its model's size as drawn (for the capsules)
 	int32 MeshIndex(UStaticMesh* M);
-	void Draw();
+	void Draw(float Dt);
+	// [stage 5] The vans, lorries, buses, coach and tractor (Data/RideUK/Traffic/traffic.json): their parts' and wheels'
+	// meshes (indices into Meshes, -1 not in this build), and how far each vehicle's wheels have rolled.
+	std::shared_ptr<TorqueTraffic::Looks> Looks;
+	std::vector<int32> PartMesh, WheelMesh;
+	std::unordered_map<uint32_t, double> Rolled;
+	void LoadLooks();
+	bool Drawable(TorqueTraffic::EKind Kind) const;
+	bool OwnModel(TorqueTraffic::EKind Kind) const;
 	void HideAll();
 	bool bNight = false;
 

@@ -79,7 +79,8 @@ struct RailPoint
 // a greater road, a traffic light (the world's own cycle, so a car stops on the red the rider sees), a roundabout's
 // entry (giving way to the ring), or the middle of a junction where it turns right off the through road across the
 // oncoming lane. Vehicles on the through road never stop.
-enum class EStop : uint8_t { GiveWay, Lights, Ring, TurnAcross };
+enum class EStop : uint8_t { GiveWay, Lights, Ring, TurnAcross, Signal, Crossing };   // (Signal: no stop, it only indicates: a left turn off the
+                                                                                     // through road; Crossing: a level crossing, Junction its key)
 struct RailStop
 {
 	double S = 0.0;            // the stop line along the rail (the vehicle's front stops at it)
@@ -90,6 +91,7 @@ struct RailStop
 	double Start = 0.0;        // a light: the second its cycle starts at (SignalCycle: red the first 55%, green to 95%)
 	uint32_t Junction = 0;     // which junction (the same number on every rail through it: a vehicle waiting at one of
 	                           // its lines doesn't hold up the others)
+	int Turn = 0;              // where the rail goes on from it: -1 turns left, +1 right, 0 straight on (its indicator)
 };
 constexpr double SignalCycle = 60.0;   // (TorqueWorld::RidePlan::SignalCycle)
 
@@ -102,6 +104,7 @@ public:
 	std::string Key;                // what it was made from (the same on every co-op machine: TrafficRoads' key)
 	bool KeepLeft = true;           // Britain: traffic keeps left
 	bool Feeder = false;            // [stage 4] a side road's off a rider's road (FeedersFor): traffic comes out of it
+	bool Pair = false;              // [stage 7] (a feeder) the other half of the dual carriageway a rider is on
 	std::vector<RailPoint> Pts;
 	std::vector<RailStop> Stops;   // [stage 4] by S
 
@@ -155,7 +158,9 @@ struct Vehicle
 	bool Overtaking = false;
 	// [stage 4] the junction it is giving way at (0 none), how long it has stood at the line, the stop it was let through
 	uint32_t Pending = 0;
-	double WaitT = 0.0, ClearedS = NaN;
+	double WaitT = 0.0, ClearedS = NaN, IndUntil = NaN;
+	bool Pulled = false;   // [stage 7] pulled over (single track) to let one by
+	uint32_t YieldTo = 0;  // [stage 7] the one it is letting by (kept till it is past, so the two never swap)
 };
 
 // Where a vehicle is drawn: its middle on the road, its heading, how it leans (bikers), what it is doing.
@@ -279,6 +284,8 @@ public:
 	bool Host = true;   // runs it (the host or a solo game); a client only moves vehicles on between Unpacks
 	// Whether a point (ride frame) is out of every player's sight (ATorqueTraffic: cameras; a test: its own rule).
 	std::function<bool(double X, double Y, double Z)> Unseen;
+	// [stage 7] Whether level crossing Key (RidePlan::LevelCrossing::Key) is warning of a train now (ATorqueLevelCrossing).
+	std::function<bool(uint32_t Key)> CrossingShut;
 
 	// Moves everything on Dt seconds; on the host, makes new ones out of sight and lets far ones go.
 	void Step(double Dt, const std::vector<Rider>& Riders);
@@ -318,6 +325,10 @@ public:
 		// [stage 4] went over on a red (not amber) light; gave way (stood at a line); stopped at a red; vehicles on two
 		// rails in each other's space (a junction's crash); the longest anyone stood at a line (s)
 		int RanRed = 0, GaveWay = 0, StoppedAtRed = 0, Collisions = 0;
+		// [stage 7] two coming towards each other side by side with less than their widths between (single track);
+		// pulled over to let one by
+		int Squeezed = 0, PulledOver = 0;
+		double WorstSqueeze = 0.0;
 		double LongestWait = 0.0;
 		std::function<void(const char* What, const Vehicle& A, const Vehicle& B)> Note;   // (a test's: told of each one)
 	};
@@ -357,7 +368,7 @@ private:
 	double FromFocus(int RailId, double S) const;
 	bool SeenAt(const Rail& R, double S, int Dir, EKind K) const;
 	bool SpawnOne();
-	bool SpawnFeeder();
+	bool SpawnFeeder(bool PairOnly);
 	double FromRiders(double X, double Z) const;
 	bool ClearAt(int RailId, double S, int Dir, double Gap) const;
 	// How far ahead (m) of S going Dir the rail turns one way against it (or ends), up to Look; Look+1 if not.
@@ -366,6 +377,10 @@ private:
 	void DriveBrain(Vehicle& V, double Dt);
 	// [stage 4] The most it may do now for the stops ahead (lights, give-ways, roundabouts): its state kept on V.
 	double Junctions(Vehicle& V, const Rail& R, double Dt);
+	// [stage 7] Meeting one coming the other way (or a rider) where the road is too narrow to pass: one pulls over
+	// onto the verge and stops, the other creeps by hugging its own edge. Sets V.ShiftWant.
+	double Meet(Vehicle& V, const Rail& R);
+	bool Yields(const Vehicle& V, const Vehicle& O, double OS, const Rail& R) const;
 	bool Blocked(const Vehicle& V, const Rail& R, const RailStop& St) const;
 	// (each vehicle's place and heading this step, by its index in List: for the junctions and the other rails' traffic)
 	struct Place { double X = 0.0, Z = 0.0, Hx = 1.0, Hz = 0.0; };

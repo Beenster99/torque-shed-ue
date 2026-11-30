@@ -27,15 +27,15 @@ const KindSpec Specs[size_t(EKind::Count)] = {
 	{1.03, 3.2, 3.2, 2.2, 70.0, 4.70, 0.92, 1.45, 18, 20, false},   // Saloon
 	{1.00, 3.1, 3.1, 2.0, 60.0, 4.80, 0.92, 1.50, 13, 15, false},   // Estate
 	{1.00, 2.9, 3.1, 2.0, 60.0, 4.60, 0.95, 1.70, 15, 15, false},   // Suv
-	{0.97, 2.8, 3.0, 1.9, 40.0, 4.30, 0.90, 1.85, 6, 5, false},     // VanSmall
-	{0.95, 2.7, 2.8, 1.7, 30.0, 5.50, 1.00, 2.40, 8, 9, false},     // VanPanel
-	{0.90, 2.4, 2.6, 1.4, 22.0, 6.50, 1.10, 3.20, 3, 4, true},      // VanLuton
-	{0.78, 2.0, 2.2, 0.9, 8.0, 8.60, 1.25, 3.80, 3, 6, true},       // LorryRigid
-	{0.78, 1.8, 2.0, 0.8, 7.0, 16.5, 1.27, 4.00, 1, 5, true},       // Artic
-	{0.80, 2.0, 2.2, 1.0, 11.0, 12.2, 1.27, 3.60, 2, 4, true},      // Coach
-	{0.75, 2.0, 2.2, 1.0, 11.0, 11.5, 1.27, 3.10, 6, 2, true},      // BusSingle
-	{0.72, 1.8, 2.2, 0.9, 10.0, 10.5, 1.27, 4.40, 3, 0, true},      // BusDouble
-	{0.55, 1.6, 2.4, 0.9, 9.0, 7.50, 1.25, 3.00, 0, 3, true},       // Tractor (with its trailer)
+	{0.97, 2.8, 3.0, 1.9, 40.0, 4.72, 0.92, 1.90, 6, 5, false},     // VanSmall (stage 5's sizes: traffic.json)
+	{0.95, 2.7, 2.8, 1.7, 30.0, 5.75, 1.00, 2.51, 8, 9, false},     // VanPanel
+	{0.90, 2.4, 2.6, 1.4, 22.0, 6.82, 1.08, 3.31, 3, 4, true},      // VanLuton
+	{0.78, 2.0, 2.2, 0.9, 8.0, 10.31, 1.275, 4.01, 3, 6, true},     // LorryRigid
+	{0.78, 1.8, 2.0, 0.8, 7.0, 17.21, 1.275, 4.30, 1, 5, true},     // Artic (unit and trailer)
+	{0.80, 2.0, 2.2, 1.0, 11.0, 12.79, 1.275, 3.55, 2, 4, true},    // Coach
+	{0.75, 2.0, 2.2, 1.0, 11.0, 11.39, 1.275, 3.31, 6, 2, true},    // BusSingle
+	{0.72, 1.8, 2.2, 0.9, 10.0, 11.19, 1.275, 4.30, 3, 0, true},    // BusDouble
+	{0.55, 1.6, 2.4, 0.9, 9.0, 12.50, 1.225, 3.62, 0, 3, true},     // Tractor (with its trailer, when it has one)
 	{1.45, 7.0, 7.5, 5.5, 250.0, 4.50, 0.98, 1.20, 0, 0, false},    // Supercar
 	{1.08, 5.5, 6.0, 4.0, 150.0, 2.20, 0.45, 1.50, 0, 0, false},    // Biker
 };
@@ -430,15 +430,26 @@ bool Stream::ClearAt(int RailId, double S, int Dir, double GapM) const
 	return true;
 }
 
-bool Stream::SpawnFeeder()
+bool Stream::SpawnFeeder(bool PairOnly)
 {
 	// [stage 4] Out of a side road towards the rider's road (or along it away), so junctions have traffic coming out.
+	// (a dual carriageway's other half as busy as a side road four times over)
 	std::vector<const Rail*> Feeders;
 	for (const std::unique_ptr<Rail>& Ra : RailList)
-		if (Ra->Feeder && Ra->Valid()) Feeders.push_back(Ra.get());
+		if (Ra->Feeder && Ra->Valid() && (!PairOnly || Ra->Pair))
+			for (int K = 0; K < (Ra->Pair ? 4 : 1); ++K) Feeders.push_back(Ra.get());
 	if (Feeders.empty() || !Set.On) return false;
 	const Rail* R = Feeders[Rng() % Feeders.size()];
-	const double S = Rand(R->SMin() + 20.0, R->SMax() - 20.0);
+	// (out of sight along it from where it passes nearest the riders, else anywhere on it)
+	double S = Rand(R->SMin() + 20.0, R->SMax() - 20.0);
+	for (const Rider& Ri : RidersNow)
+	{
+		double Sr = 0.0, Left = 0.0;
+		if (Ri.Ghost || !R->Project(Ri.X, Ri.Z, SpawnFar, Sr, Left)) continue;
+		S = Sr + Rand(SpawnNear * 0.6, SpawnFar) * (Rand(0.0, 1.0) < 0.5 ? 1.0 : -1.0);
+		break;
+	}
+	if (S < R->SMin() + 20.0 || S > R->SMax() - 20.0) return false;
 	const Rail::Sample At = R->At(S);
 	const double From = FromRiders(At.X, At.Z);
 	if (At.Junction || From < SpawnNear * 0.5 || From > SpawnFar) return false;
@@ -472,7 +483,29 @@ bool Stream::SpawnFeeder()
 bool Stream::SpawnOne()
 {
 	if (Foci.empty() || int(List.size()) >= MaxVehicles) return false;
-	if (Rand(0.0, 1.0) < FeederShare && SpawnFeeder()) return true;
+	// (on a dual carriageway half the traffic is on its other half: its own side kept to half the count)
+	bool OnDual = false;
+	if (const Rail* Fr = RailOf(Foci.front().Rail)) OnDual = Fr->At(Foci.front().S).OneWay != 0;
+	if (OnDual)
+	{
+		int Own = 0, Paired = 0;
+		bool AnyPair = false;
+		for (const std::unique_ptr<Rail>& Ra : RailList) AnyPair = AnyPair || Ra->Pair;
+		for (const Vehicle& O : List)
+		{
+			const Rail* Or = RailOf(O.Rail);
+			Own += Or && !Or->Feeder ? 1 : 0;
+			Paired += Or && Or->Pair ? 1 : 0;
+		}
+		if (AnyPair && Paired * 2 < LastWanted)
+		{
+			if (SpawnFeeder(true)) return true;
+			if (Own * 2 > LastWanted) return false;
+		}
+		else if (AnyPair && Own * 2 > LastWanted + 1)
+			return SpawnFeeder(false);
+	}
+	if (Rand(0.0, 1.0) < FeederShare && SpawnFeeder(false)) return true;
 	const Focus& F = Foci[Rng() % Foci.size()];
 	const Rail* R = RailOf(F.Rail);
 	if (!R || !R->Valid()) return false;
@@ -491,6 +524,12 @@ bool Stream::SpawnOne()
 		if (AgainstAhead(*R, S, Dir, SpawnFar + 200.0) <= SpawnFar + 200.0) return false;
 	}
 	if (!ClearAt(R->Id, S, Dir, 30.0)) return false;
+	for (const Vehicle& O : List)
+		if (O.Rail != R->Id)
+		{
+			const VehicleView Ov = ViewOf(O);
+			if (std::hypot(Ov.X - At.X, Ov.Z - At.Z) < 30.0) return false;   // (one on another rail over the same road)
+		}
 	EKind Kind = PickKind(At.Busy, At.Half);
 	if (Set.Bikers && Brains[size_t(EKind::Biker)] && (!Set.On || Rand(0.0, 1.0) < (At.Busy > 0.5 ? 0.05 : 0.12))) Kind = EKind::Biker;
 	else if (!Set.On) return false;
@@ -671,6 +710,8 @@ void Stream::Drive(Vehicle& V, double Dt)
 	FollowOthers(V, *R, Half, Hold);
 	Allow = std::min(Allow, Hold);
 	if (Dt > 0.0) Allow = std::min(Allow, Junctions(V, *R, Dt));
+	V.ShiftWant = 0.0;
+	if (Dt > 0.0 && At.OneWay == 0) Allow = std::min(Allow, Meet(V, *R));
 	// The end of its rail, or a stretch one way against it: stop short (it is gone once nobody is looking).
 	V.EndT -= Dt;
 	if (V.EndT <= 0.0)
@@ -689,7 +730,7 @@ void Stream::Drive(Vehicle& V, double Dt)
 	}
 	V.V = MoveToward(V.V, Allow, (Allow < V.V ? Sp.Brake * 1.6 : Sp.Accel) * Dt);
 	V.S += V.Dir * V.V * Dt;
-	V.Shift = MoveToward(V.Shift, 0.0, ShiftRate * Dt);
+	V.Shift = MoveToward(V.Shift, V.ShiftWant, ShiftRate * Dt);
 	V.Out = false;
 }
 
@@ -719,7 +760,8 @@ void Stream::FollowOthers(const Vehicle& V, const Rail& R, double Half, double& 
 	const size_t Me = size_t(&V - List.data());
 	if (Me >= Places.size() || Places.size() != List.size()) return;
 	const Place& Mp = Places[Me];
-	const double MyRight = LaneOffset(R, V.S, V.Dir, V.Kind);
+	const KindSpec& Sp = SpecOf(V.Kind);
+	const bool MeFeeder = R.Feeder;
 	for (size_t I = 0; I < List.size(); ++I)
 	{
 		const Vehicle& O = List[I];
@@ -727,12 +769,27 @@ void Stream::FollowOthers(const Vehicle& V, const Rail& R, double Half, double& 
 		const Place& Op = Places[I];
 		const double Dx = Op.X - Mp.X, Dz = Op.Z - Mp.Z;
 		if (Dx * Dx + Dz * Dz > 150.0 * 150.0) continue;
-		if (Dx * Mp.Hx + Dz * Mp.Hz <= 0.0) continue;                 // (behind)
-		if (Op.Hx * Mp.Hx + Op.Hz * Mp.Hz < 0.6) continue;           // (not going its way)
-		double S = 0.0, Left = 0.0;
-		if (!R.Project(Op.X, Op.Z, 4.0, S, Left, V.S, 200.0)) continue;
-		if (std::fabs(-Left - MyRight) > 1.6) continue;              // (not in its lane)
-		Follow(V, S, SpecOf(O.Kind).Length * 0.5, Half, O.V * (Op.Hx * Mp.Hx + Op.Hz * Mp.Hz), Hold);
+		const double Same = Op.Hx * Mp.Hx + Op.Hz * Mp.Hz;
+		if (Same < 0.6) continue;                                     // (not going its way)
+		const KindSpec& So = SpecOf(O.Kind);
+		const double Along = Dx * Mp.Hx + Dz * Mp.Hz, Across = std::fabs(-Dx * Mp.Hz + Dz * Mp.Hx);
+		const double Halves = Half + So.Length * 0.5;
+		if (Along <= -Halves || Across > Sp.HalfWidth + So.HalfWidth + 1.0) continue;   // (behind it, or in a lane of its own)
+		if (Along > 0.0)
+		{
+			// Ahead in its lane (or coming into it): hangs back behind it, as behind one on its own rail.
+			double S = 0.0, Left = 0.0;
+			const double OtherS = R.Project(Op.X, Op.Z, 6.0, S, Left, V.S, 200.0) ? S : V.S + V.Dir * Along;
+			Follow(V, OtherS, So.Length * 0.5, Half, O.V * Same, Hold);
+		}
+		else
+		{
+			// Alongside, merging: the one coming off a side road (else the later one) drops back behind.
+			const Rail* Orl = RailOf(O.Rail);
+			const bool OFeeder = Orl && Orl->Feeder;
+			const bool IYield = MeFeeder != OFeeder ? MeFeeder : V.Id > O.Id;
+			if (IYield) Hold = std::min(Hold, std::max(0.0, O.V * Same - 2.0));
+		}
 	}
 }
 
@@ -788,6 +845,11 @@ double Stream::Junctions(Vehicle& V, const Rail& R, double Dt)
 	{
 		V.Pending = 0;
 		V.WaitT = 0.0;
+		if (!std::isnan(V.IndUntil))
+		{
+			V.Ind = 0;
+			V.IndUntil = NaN;
+		}
 		return 1e9;
 	}
 	const KindSpec& Sp = SpecOf(V.Kind);
@@ -807,11 +869,47 @@ double Stream::Junctions(Vehicle& V, const Rail& R, double Dt)
 			D = Dd;
 		}
 	}
+	// Its indicator: on from 70 m before a turn, off once it is round.
+	if (Next && Next->Turn != 0 && D < 70.0)
+	{
+		V.Ind = Next->Turn;
+		V.IndUntil = Next->S + V.Dir * 30.0;
+	}
+	else if (V.Ind != 0 && !std::isnan(V.IndUntil) && (V.S - V.IndUntil) * V.Dir > 0.0)
+	{
+		V.Ind = 0;
+		V.IndUntil = NaN;
+	}
 	if (!Next)
 	{
 		V.Pending = 0;
 		V.WaitT = 0.0;
 		return 1e9;
+	}
+	if (Next->Kind == EStop::Signal)
+	{
+		V.Pending = 0;
+		if (D < 1.0) V.ClearedS = Next->S;
+		return 1e9;
+	}
+	if (Next->Kind == EStop::Crossing)
+	{
+		// [stage 7] A level crossing: stops while it warns of a train (one too close to stop when it starts goes over).
+		V.Pending = 0;
+		const bool Shut = CrossingShut && CrossingShut(Next->Junction);
+		if (!Shut)
+		{
+			if (D < 1.0) V.ClearedS = Next->S;
+			V.WaitT = 0.0;
+			return 1e9;
+		}
+		if (V.V * V.V / (2.0 * Sp.Brake * 1.5) > D + 0.5)
+		{
+			V.ClearedS = Next->S;
+			return 1e9;
+		}
+		if (V.V < 0.3 && D < 4.0) V.WaitT += Dt;
+		return StopFor(D + 0.5, Sp.Brake * 1.5);
 	}
 	if (Next->Kind == EStop::Lights)
 	{
@@ -862,6 +960,122 @@ double Stream::Junctions(Vehicle& V, const Rail& R, double Dt)
 			Checks.LongestWait = std::max(Checks.LongestWait, V.WaitT);
 		}
 	}
+	return Allow;
+}
+
+// ------------------------------------------------------------------------------------------------- single track (stage 7)
+
+bool Stream::Yields(const Vehicle& V, const Vehicle& O, double OS, const Rail& R) const
+{
+	// (the same answer worked out from either side) A lorry, bus or tractor doesn't back down for a car; the one going
+	// downhill gives way to the one climbing; else the later one (the higher id).
+	const bool Hv = SpecOf(V.Kind).Heavy, Ho = SpecOf(O.Kind).Heavy;
+	if (Hv != Ho) return Ho;
+	const double Mid = (V.S + OS) * 0.5;   // (OS: where O is along R)
+	const double Climb = R.At(Mid).Grade * V.Dir;   // (+ V climbing towards the middle)
+	if (std::fabs(Climb) > 0.03) return Climb < 0.0;
+	return V.Id > O.Id;
+}
+
+double Stream::Meet(Vehicle& V, const Rail& R)
+{
+	const KindSpec& Sp = SpecOf(V.Kind);
+	double Allow = 1e9;
+	const double Look = std::max(80.0, V.V * V.V / (2.0 * Sp.Brake * 0.6) + 50.0);
+	// How far it moves over from its lane's line to sit Over m out from the road's edge (+ onto the verge).
+	auto ShiftTo = [&](double Over) {
+		const Rail::Sample A = R.At(V.S);
+		const double Lane = std::fabs(LaneOffset(R, V.S, V.Dir, V.Kind));
+		return -std::max(0.0, (A.Half - Sp.HalfWidth + Over) - Lane);
+	};
+	auto Tight = [&](double Along, double OtherHalfW) {
+		for (double D = 0.0; D <= Along; D += 4.0)
+			if (R.At(V.S + V.Dir * D).Half * 2.0 < (Sp.HalfWidth + OtherHalfW) * 2.0 + 0.5) return true;
+		return false;
+	};
+	bool Pulled = false;
+	uint32_t Letting = 0;
+	const size_t Me = size_t(&V - List.data());
+	const bool HavePlaces = Places.size() == List.size() && Me < Places.size();
+	for (size_t Oi = 0; Oi < List.size(); ++Oi)
+	{
+		const Vehicle& O = List[Oi];
+		if (&O == &V) continue;
+		double OS = O.S;
+		if (O.Rail == V.Rail)
+		{
+			if (O.Dir == V.Dir) continue;
+		}
+		else
+		{
+			// (one on another rail over the same road, coming the other way: met the same)
+			if (!HavePlaces) continue;
+			const Place& Mp = Places[Me];
+			const Place& Op = Places[Oi];
+			const double Dx = Op.X - Mp.X, Dz = Op.Z - Mp.Z;
+			if (Dx * Dx + Dz * Dz > (Look + 20.0) * (Look + 20.0) || Op.Hx * Mp.Hx + Op.Hz * Mp.Hz > -0.6) continue;
+			double Sp2 = 0.0, Left = 0.0;
+			if (!R.Project(Op.X, Op.Z, 6.0, Sp2, Left, V.S, Look + 20.0)) continue;
+			if (std::fabs(Left) > R.At(Sp2).Half + 1.0) continue;
+			OS = Sp2;
+		}
+		const KindSpec& So = SpecOf(O.Kind);
+		// (ahead, or still alongside: kept over till it is past)
+		const double Along = (OS - V.S) * V.Dir;
+		const double Beside = (Sp.Length + So.Length) * 0.5 + 2.0;
+		if (Along <= -Beside || Along > Look) continue;
+		if (!Tight(std::max(Along, 0.0), So.HalfWidth) && !(Along <= 0.0 && (V.YieldTo == O.Id || O.YieldTo == V.Id))) continue;
+		const double Clear = Along - (Sp.Length + So.Length) * 0.5;
+		const bool Mine = V.YieldTo == O.Id || (O.YieldTo != V.Id && Yields(V, O, OS, R));
+		if (Along <= 0.0)
+		{
+			// (alongside: both stay over)
+			V.ShiftWant = std::min(V.ShiftWant, ShiftTo(Mine ? 0.9 : -0.05));
+			if (Mine)
+			{
+				Letting = O.Id;
+				Pulled = true;
+				Allow = std::min(Allow, 1.0);
+			}
+			continue;
+		}
+		if (Mine)
+		{
+			Letting = O.Id;
+			// Pulls in onto the verge and stops a little short of it.
+			Allow = std::min(Allow, StopFor(Clear - 10.0, Sp.Brake));
+			V.ShiftWant = std::min(V.ShiftWant, ShiftTo(0.9));
+			Pulled = true;
+		}
+		else
+		{
+			// Creeps by on its own edge, once the other has pulled in.
+			const double Crawl = 3.5;
+			V.ShiftWant = std::min(V.ShiftWant, ShiftTo(-0.05));
+			Allow = std::min(Allow, std::sqrt(Crawl * Crawl + 2.0 * Sp.Brake * 0.6 * std::max(Clear - 30.0, 0.0)));
+			if (O.V > 1.0 && Clear < 25.0) Allow = std::min(Allow, StopFor(Clear - 8.0, Sp.Brake));
+		}
+	}
+	// A rider coming the other way on a narrow road: it pulls over and lets them by.
+	for (const Block& B : Blocks)
+	{
+		if (B.Rail != V.Rail) continue;
+		const double Along = (B.S - V.S) * V.Dir;
+		if (Along <= 0.0 || Along > 90.0) continue;
+		const bool Coming = B.V * V.Dir < -1.0 || (std::fabs(B.V) <= 1.0 && B.Dir == -V.Dir);
+		if (!Coming || !Tight(Along, 0.5)) continue;
+		Allow = std::min(Allow, StopFor(Along - Sp.Length * 0.5 - 12.0, Sp.Brake));
+		V.ShiftWant = std::min(V.ShiftWant, ShiftTo(0.9));
+		Pulled = true;
+	}
+	V.YieldTo = Letting;
+	if (Pulled && V.V < 0.5 && !V.Pulled)
+	{
+		++Checks.PulledOver;
+		V.Pulled = true;
+	}
+	else if (!Pulled)
+		V.Pulled = false;
 	return Allow;
 }
 
@@ -1086,6 +1300,19 @@ void Stream::CountChecks()
 		for (size_t J = I + 1; J < List.size(); ++J)
 		{
 			const Vehicle& B = List[J];
+			if (B.Rail == A.Rail && B.Dir != A.Dir && !A.Out && !B.Out && std::fabs(A.S - B.S) < (SpecOf(A.Kind).Length + SpecOf(B.Kind).Length) * 0.5)
+			{
+				// [stage 7] side by side coming past each other: room between them?
+				const double Keep = R->KeepLeft ? -1.0 : 1.0;
+				const double Ra = LaneOffset(*R, A.S, A.Dir, A.Kind) - Keep * A.Dir * A.Shift, Rb = LaneOffset(*R, B.S, B.Dir, B.Kind) - Keep * B.Dir * B.Shift;
+				const double Short = SpecOf(A.Kind).HalfWidth + SpecOf(B.Kind).HalfWidth - std::fabs(Ra - Rb);
+				if (Short > 0.05)
+				{
+					++Checks.Squeezed;
+					Checks.WorstSqueeze = std::max(Checks.WorstSqueeze, Short);
+					if (Checks.Note) Checks.Note("squeezed", A, B);
+				}
+			}
 			if (B.Rail != A.Rail || B.Dir != A.Dir || A.Out || B.Out) continue;
 			const double Clear = std::fabs(A.S - B.S) - (SpecOf(A.Kind).Length + SpecOf(B.Kind).Length) * 0.5;
 			if (Clear < -0.05)

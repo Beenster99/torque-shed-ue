@@ -5,9 +5,12 @@
 // amount slider, the hour, the cap and the switches do what they say; that a brain drives a biker; and that a client
 // fed the host's snapshots shows the same vehicles in the same places.
 #include "TrafficCore.h"
+#include "TrafficLooks.h"
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <sstream>
 #include <random>
 #include <cstdio>
 #include <cstdlib>
@@ -203,11 +206,20 @@ int main()
 	// --- a single-track lane: quiet, nothing heavy ---
 	{
 		Ride R = Setup(16000.0, 1.6, false, 0.5, 1.0);
+		int Told = 0;
+		if (std::getenv("TRAFFIC_DEBUG"))
+			R.T.Checks.Note = [&Told](const char* What, const Vehicle& A, const Vehicle& B) {
+				if (++Told > 30) return;
+				std::printf("  %s: %u %s S %.1f dir %d v %.1f shift %.2f want %.2f | %u %s S %.1f dir %d v %.1f shift %.2f want %.2f\n", What, A.Id, KindName(A.Kind), A.S, A.Dir, A.V,
+					A.Shift, A.ShiftWant, B.Id, KindName(B.Kind), B.S, B.Dir, B.V, B.Shift, B.ShiftWant);
+			};
 		Run(R, 300.0);
 		bool Heavy = false;
 		for (const Vehicle& V : R.T.Vehicles()) Heavy = Heavy || (SpecOf(V.Kind).Heavy && V.Kind != EKind::Tractor);
 		Expect(!Heavy, "single track: no lorries or coaches");
 		Expect(R.T.Checks.OffLane == 0, "single track: none off the road");
+		std::printf("single track: pulled over %d times, squeezed past %d steps (worst %.2f m short)\n", R.T.Checks.PulledOver, R.T.Checks.Squeezed, R.T.Checks.WorstSqueeze);
+		Expect(R.T.Checks.WorstSqueeze < 0.3, "single track: one pulls over, the other gets by (stage 7)");
 	}
 	// --- a one-way road: all one way ---
 	{
@@ -359,6 +371,142 @@ int main()
 		Expect(Made > 150, "crossroads: traffic both ways on both roads");
 		if (Lights) Expect(C.StoppedAtRed > 10 && C.RanRed == 0 && C.LongestWait < 40.0, "crossroads: stops at red, never runs one, waits under a cycle");
 		else Expect(C.GaveWay > 10 && C.LongestWait < 60.0, "crossroads: the lesser road gives way, and gets out");
+	}
+	// --- [stage 5] the vehicles' models (traffic.json): their lengths as the stream drives them, poses on a bend ---
+	{
+		std::string Text;
+		{
+			std::ifstream F(std::string(TORQUE_SIMTEST) + "/../Data/RideUK/Traffic/traffic.json", std::ios::binary);
+			std::stringstream Ss;
+			Ss << F.rdbuf();
+			Text = Ss.str();
+		}
+		Looks L;
+		std::string Why;
+		Expect(L.Load(Text, Why), "looks: traffic.json read (" + Why + ")");
+		int Kinds = 0, Sized = 0;
+		for (size_t K = 0; K < size_t(EKind::Count); ++K)
+		{
+			if (!L.Has(EKind(K))) continue;
+			++Kinds;
+			double Longest = 0.0;
+			for (const std::vector<int>& V : L.Kinds[K].Variants) Longest = std::max(Longest, L.LengthOf(V));
+			const double Spec = SpecOf(EKind(K)).Length;
+			std::printf("looks: %s %zu model(s), %zu liveries, %.2f m long as drawn, %.2f m as driven\n", KindName(EKind(K)), L.Kinds[K].Variants.size(),
+				L.Kinds[K].Liveries.size(), Longest, Spec);
+			Sized += std::fabs(Longest - Spec) < 0.6 ? 1 : 0;
+		}
+		Expect(Kinds >= 9 && Sized == Kinds, "looks: every stage 5 kind has a model, driven as long as it is drawn");
+		// On a tight bend: the trailer hangs off the joint, and its wheels stay on the road.
+		Stream T;
+		T.Set.On = true;
+		Rail Bend;
+		for (double A = 0.0; A < 3.14159; A += 0.02)
+		{
+			RailPoint P;
+			P.X = 30.0 * std::cos(A);
+			P.Z = 30.0 * std::sin(A);
+			P.Half = 3.5;
+			Bend.Pts.push_back(P);
+		}
+		Bend.Measure(0.0);
+		const int Id = T.AddRail(std::move(Bend)).Id;
+		double WorstJoint = 0.0, WorstOff = 0.0;
+		int Posed = 0;
+		for (const EKind K : {EKind::Artic, EKind::Tractor, EKind::BusDouble, EKind::VanSmall})
+			for (uint32_t Seed = 0; Seed < 6; ++Seed)
+			{
+				const uint32_t Vid = T.SpawnAt(K, Id, 45.0, Seed % 2 ? 1 : -1, 8.0);
+				const Vehicle* V = T.Find(Vid);
+				if (!V) continue;
+				Looks::Pose P;
+				if (!L.PoseOf(T, *V, T.ViewOf(*V), 10.0, P)) continue;
+				++Posed;
+				const Rail& R = *T.RailOf(Id);
+				for (const Looks::WheelPose& W : P.Wheels)
+				{
+					const Looks::PartPose& Pp = P.Parts[size_t(W.Part)];
+					// (the wheel's hub on the ground: x forward, y left of its part)
+					const double Wx = Pp.X + std::cos(Pp.Yaw) * W.X + std::sin(Pp.Yaw) * W.Y, Wz = Pp.Z + std::sin(Pp.Yaw) * W.X - std::cos(Pp.Yaw) * W.Y;
+					double S = 0.0, Left = 0.0;
+					if (R.Project(Wx, Wz, 20.0, S, Left)) WorstOff = std::max(WorstOff, std::fabs(Left) - R.At(S).Half);
+				}
+				if (P.Parts.size() == 2)
+				{
+					const LookPart& A = L.Parts[size_t(P.Parts[0].Part)];
+					const LookPart& B = L.Parts[size_t(P.Parts[1].Part)];
+					const double Ax = P.Parts[0].X + std::cos(P.Parts[0].Yaw) * A.Joint, Az = P.Parts[0].Z + std::sin(P.Parts[0].Yaw) * A.Joint;
+					const double Bx = P.Parts[1].X + std::cos(P.Parts[1].Yaw) * B.Joint, Bz = P.Parts[1].Z + std::sin(P.Parts[1].Yaw) * B.Joint;
+					WorstJoint = std::max(WorstJoint, std::hypot(Ax - Bx, Az - Bz));
+				}
+				T.Remove(Vid);
+			}
+		std::printf("looks: %d posed on a 30 m bend: joints apart by %.3f m at most, wheels over the road's edge by %.2f m at most\n", Posed, WorstJoint, WorstOff);
+		Expect(Posed >= 20 && WorstJoint < 0.01 && WorstOff < 0.3, "looks: trailers hang off their joints, every wheel on the road");
+	}
+	// --- [stage 7] a level crossing: traffic stands while it warns of a train ---
+	{
+		Stream T;
+		T.SeedRng = 9;
+		T.Set.On = true;
+		Rail Road;
+		for (double D = -1500.0; D <= 1500.0; D += 4.0)
+		{
+			RailPoint P;
+			P.X = D;
+			P.Half = 3.0;
+			P.Limit = 22.0;
+			Road.Pts.push_back(P);
+		}
+		Road.Measure(-1500.0);
+		for (const int Dir : {1, -1})
+		{
+			RailStop St;
+			St.Dir = Dir;
+			St.Kind = EStop::Crossing;
+			St.S = -Dir * 8.0;
+			St.Junction = 4242;
+			Road.Stops.push_back(St);
+		}
+		std::sort(Road.Stops.begin(), Road.Stops.end(), [](const RailStop& A, const RailStop& B) { return A.S < B.S; });
+		const int Id = T.AddRail(std::move(Road)).Id;
+		double Tm = 0.0;
+		bool Shut = false;
+		T.CrossingShut = [&Shut](uint32_t Key) { return Key == 4242 && Shut; };
+		std::vector<Rider> Riders(1);
+		Riders[0].Id = 1;
+		Riders[0].X = 30.0;
+		Riders[0].Z = 40.0;
+		T.SetRiderRail(1, Id);
+		int OnWhileShut = 0, Stood = 0, Made = 0;
+		double Next = 0.0;
+		std::vector<uint32_t> OnWhenShut;
+		for (; Tm < 600.0; Tm += 1.0 / 30.0)
+		{
+			const bool Was = Shut;
+			Shut = std::fmod(Tm, 120.0) > 60.0 && std::fmod(Tm, 120.0) < 100.0;
+			if (Tm >= Next)
+			{
+				Next = Tm + 7.0;
+				for (const int Dir : {1, -1}) Made += T.SpawnAt(EKind::Hatchback, Id, -Dir * 500.0, Dir) != 0;
+			}
+			T.Step(1.0 / 30.0, Riders);
+			if (Shut && !Was)
+			{
+				// (those already too close to stop when it starts go over)
+				OnWhenShut.clear();
+				for (const Vehicle& V : T.Vehicles())
+					if ((0.0 - V.S) * V.Dir > -20.0 && (0.0 - V.S) * V.Dir < V.V * V.V / (2.0 * 3.2 * 1.5) + 12.0) OnWhenShut.push_back(V.Id);
+			}
+			if (Shut)
+				for (const Vehicle& V : T.Vehicles())
+				{
+					if (std::fabs(V.S) < 3.0 && std::find(OnWhenShut.begin(), OnWhenShut.end(), V.Id) == OnWhenShut.end()) ++OnWhileShut;
+					if (V.V < 0.3 && std::fabs(V.S) < 40.0) ++Stood;
+				}
+		}
+		std::printf("level crossing: %d made, %d vehicle-steps over the line while it warned, %d stood waiting\n", Made, OnWhileShut, Stood);
+		Expect(Made > 60 && OnWhileShut == 0 && Stood > 0, "level crossing: traffic stands while it warns, and goes when it opens");
 	}
 	std::printf("%s (%d failed)\n", Fails ? "FAILED" : "ALL PASSED", Fails);
 	return Fails ? 1 : 0;
