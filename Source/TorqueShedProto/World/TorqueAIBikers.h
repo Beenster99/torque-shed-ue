@@ -57,6 +57,7 @@ private:
 		FVector HeadLamp = FVector::ZeroVector, TailLamp = FVector::ZeroVector;   // (the middles of their lenses)
 		bool bLamps = false;
 		double HeadPitchDeg = 0.0;
+		bool bV3 = false;   // [178] a V3 (bought) bike's AI version (Data/RideUK/Bought), only on the PC that made it
 		bool bOk = false;
 	};
 	TArray<FModel> Bikes;

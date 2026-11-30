@@ -158,34 +158,49 @@ void ATorqueAIBikers::Load()
 		return Got ? MakePart(Got->Key, Got->Value, bTinted, *PieceName) : INDEX_NONE;
 	};
 	Head = Piece(TEXT("SM_Prop_ai_head_0"), true);
-	const TArray<TSharedPtr<FJsonValue>>* List = nullptr;
-	if (Root->TryGetArrayField(TEXT("bikes"), List))
-		for (const TSharedPtr<FJsonValue>& V : *List)
-		{
-			const TSharedPtr<FJsonObject> B = V->AsObject();
-			if (!B.IsValid()) continue;
-			const int32 N = int32(B->GetNumberField(TEXT("n")));
-			FModel M;
-			M.Bike = Piece(FString::Printf(TEXT("SM_Prop_ai_bike_%d"), N), false);
-			M.Wheel[0] = Piece(FString::Printf(TEXT("SM_Prop_ai_wheel_%d"), 2 * N), false);
-			M.Wheel[1] = Piece(FString::Printf(TEXT("SM_Prop_ai_wheel_%d"), 2 * N + 1), false);
-			M.Rider = Piece(FString::Printf(TEXT("SM_Prop_ai_rider_%d"), N), true);
-			M.Arm = Piece(FString::Printf(TEXT("SM_Prop_ai_arm_%d"), N), true);
-			const TArray<TSharedPtr<FJsonValue>>* A = nullptr;
-			if (B->TryGetArrayField(TEXT("front_axle"), A)) M.Axle[0] = TAB::Local(A);
-			if (B->TryGetArrayField(TEXT("rear_axle"), A)) M.Axle[1] = TAB::Local(A);
-			if (B->TryGetArrayField(TEXT("shoulder"), A)) M.Shoulder = TAB::Local(A);
-			if (B->TryGetArrayField(TEXT("neck"), A)) M.Neck = TAB::Local(A);
-			M.bLamps = B->TryGetArrayField(TEXT("headlamp"), A);
-			if (M.bLamps) M.HeadLamp = TAB::Local(A);
-			if (B->TryGetArrayField(TEXT("taillamp"), A)) M.TailLamp = TAB::Local(A);
-			else M.bLamps = false;
-			M.Radius[0] = B->GetNumberField(TEXT("front_radius"));
-			M.Radius[1] = B->GetNumberField(TEXT("rear_radius"));
-			M.HeadPitchDeg = B->GetNumberField(TEXT("head_pitch_deg"));
-			M.bOk = M.Bike != INDEX_NONE && M.Wheel[0] != INDEX_NONE && M.Wheel[1] != INDEX_NONE && M.Rider != INDEX_NONE && M.Arm != INDEX_NONE && Head != INDEX_NONE;
-			Bikes.Add(M);
-		}
+	// [178] And the V3 (bought) bikes' AI versions, if the PC made them (Tools/blender_ai_bikers.py --bought, never in
+	// git): numbered on from ours, in Data/RideUK/Bought/ai_bikers_bought.json. beenster: AI bikers ride V2 and V3 bikes.
+	TArray<TSharedPtr<FJsonObject>> Roots = {Root};
+	{
+		FString BoughtText;
+		TSharedPtr<FJsonObject> Bought;
+		const FString BoughtFile = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Data/RideUK/Bought/ai_bikers_bought.json"));
+		if (FFileHelper::LoadFileToString(BoughtText, *BoughtFile) && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(BoughtText), Bought) && Bought.IsValid())
+			Roots.Add(Bought);
+	}
+	for (const TSharedPtr<FJsonObject>& Src : Roots)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* List = nullptr;
+		if (Src->TryGetArrayField(TEXT("bikes"), List))
+			for (const TSharedPtr<FJsonValue>& V : *List)
+			{
+				const TSharedPtr<FJsonObject> B = V->AsObject();
+				if (!B.IsValid()) continue;
+				const int32 N = int32(B->GetNumberField(TEXT("n")));
+				FModel M;
+				M.Bike = Piece(FString::Printf(TEXT("SM_Prop_ai_bike_%d"), N), false);
+				M.Wheel[0] = Piece(FString::Printf(TEXT("SM_Prop_ai_wheel_%d"), 2 * N), false);
+				M.Wheel[1] = Piece(FString::Printf(TEXT("SM_Prop_ai_wheel_%d"), 2 * N + 1), false);
+				M.Rider = Piece(FString::Printf(TEXT("SM_Prop_ai_rider_%d"), N), true);
+				M.Arm = Piece(FString::Printf(TEXT("SM_Prop_ai_arm_%d"), N), true);
+				const TArray<TSharedPtr<FJsonValue>>* A = nullptr;
+				if (B->TryGetArrayField(TEXT("front_axle"), A)) M.Axle[0] = TAB::Local(A);
+				if (B->TryGetArrayField(TEXT("rear_axle"), A)) M.Axle[1] = TAB::Local(A);
+				if (B->TryGetArrayField(TEXT("shoulder"), A)) M.Shoulder = TAB::Local(A);
+				if (B->TryGetArrayField(TEXT("neck"), A)) M.Neck = TAB::Local(A);
+				M.bLamps = B->TryGetArrayField(TEXT("headlamp"), A);
+				if (M.bLamps) M.HeadLamp = TAB::Local(A);
+				if (B->TryGetArrayField(TEXT("taillamp"), A)) M.TailLamp = TAB::Local(A);
+				else M.bLamps = false;
+				M.Radius[0] = B->GetNumberField(TEXT("front_radius"));
+				M.Radius[1] = B->GetNumberField(TEXT("rear_radius"));
+				M.HeadPitchDeg = B->GetNumberField(TEXT("head_pitch_deg"));
+				bool bIsV3 = false;
+				M.bV3 = B->TryGetBoolField(TEXT("v3"), bIsV3) && bIsV3;
+				M.bOk = M.Bike != INDEX_NONE && M.Wheel[0] != INDEX_NONE && M.Wheel[1] != INDEX_NONE && M.Rider != INDEX_NONE && M.Arm != INDEX_NONE && Head != INDEX_NONE;
+				Bikes.Add(M);
+			}
+	}
 	// (the lamps: the trains' lit lamp materials on the engine's sphere, flattened to a disc)
 	UStaticMesh* Ball = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	UMaterialInterface* Lit = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Shed/Props/Materials/MI_Prop_train_lamp_head.MI_Prop_train_lamp_head"), nullptr, LOAD_NoWarn | LOAD_Quiet);
@@ -195,10 +210,18 @@ void ATorqueAIBikers::Load()
 		HeadLamps = MakePart(Ball, Lit, false, TEXT("AIBikerHeadLamps"), false);
 		TailLamps = MakePart(Ball, Red, false, TEXT("AIBikerTailLamps"), false);
 	}
-	int32 Ok = 0;
-	for (const FModel& M : Bikes) Ok += M.bOk ? 1 : 0;
-	UE_LOG(LogTemp, Display, TEXT("Torque AI bikers: %d of %d bike models in (%d pieces from the prop kit)%s"), Ok, Bikes.Num(), Kit.Num(),
+	int32 Ok = 0, OkV3 = 0, V3 = 0;
+	for (const FModel& M : Bikes)
+	{
+		Ok += M.bOk ? 1 : 0;
+		OkV3 += M.bOk && M.bV3 ? 1 : 0;
+		V3 += M.bV3 ? 1 : 0;
+	}
+	UE_LOG(LogTemp, Display, TEXT("Torque AI bikers: %d of %d bike models in (%d pieces from the prop kit)%s"), Ok - OkV3, Bikes.Num() - V3, Kit.Num(),
 		Ok ? TEXT("") : TEXT(": none drawn until Tools/blender_ai_bikers.py's models are imported (Tools/ue_build_rideuk.py)"));
+	UE_LOG(LogTemp, Display, TEXT("Torque AI bikers: %d of %d V3 bike models in%s"), OkV3, V3,
+		V3 ? (OkV3 == V3 ? TEXT(" (half the bikers ride them)") : TEXT(" (the rest weren't imported: Tools/ue_build_rideuk.py)"))
+		   : TEXT(" (none made on this PC: Tools/blender_ai_bikers.py --bought; the bikers ride V2 bikes only)"));
 }
 
 // --- Every frame -----------------------------------------------------------------------------------------------------
@@ -215,9 +238,11 @@ void ATorqueAIBikers::Tick(float DeltaSeconds)
 	if (const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr)
 		Eye = PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : (PC->GetPawn() ? PC->GetPawn()->GetActorLocation() : FVector::ZeroVector);
 
-	TArray<int32> Usable;
+	// (V2 and V3 bikes: half the bikers on each when there are V3 bikes in, by id, so co-op machines agree)
+	TArray<int32> Usable, UsableV3;
 	for (int32 I = 0; I < Bikes.Num(); ++I)
-		if (Bikes[I].bOk) Usable.Add(I);
+		if (Bikes[I].bOk) (Bikes[I].bV3 ? UsableV3 : Usable).Add(I);
+	if (Usable.Num() == 0) Swap(Usable, UsableV3);
 	// (each piece's instances this frame, and the rider pieces' colours)
 	TArray<TArray<FTransform>> At;
 	TArray<TArray<float>> Tint;
@@ -233,7 +258,11 @@ void ATorqueAIBikers::Tick(float DeltaSeconds)
 			S.Id = V.Id;
 			S.X = V.X; S.Y = V.Y; S.Z = V.Z;
 			S.Yaw = V.Yaw; S.Pitch = V.Pitch; S.Lean = V.Lean; S.V = V.V;
-			S.Model = Usable[int32(TAB::Hash(V.Id) % uint32(Usable.Num()))];
+			{
+				const uint32 Pick = TAB::Hash(V.Id);
+				const TArray<int32>& From = UsableV3.Num() && (TAB::Hash(V.Id ^ 0x9E3779B9u) & 1u) ? UsableV3 : Usable;
+				S.Model = From[int32(Pick % uint32(From.Num()))];
+			}
 			S.Dist = Dist;
 			Shown.Add(S);
 			FAnim& A = Anims.FindOrAdd(V.Id);
@@ -370,7 +399,7 @@ FString ATorqueAIBikers::Test(const UWorld* InWorld, const FString& What)
 	if (What == TEXT("models"))
 	{
 		FString Out = FString::Printf(TEXT("AI bikers: %d bike models,"), T->Bikes.Num());
-		for (int32 I = 0; I < T->Bikes.Num(); ++I) Out += FString::Printf(TEXT(" %d:%s"), I, T->Bikes[I].bOk ? TEXT("ok") : TEXT("missing"));
+		for (int32 I = 0; I < T->Bikes.Num(); ++I) Out += FString::Printf(TEXT(" %d:%s%s"), I, T->Bikes[I].bOk ? TEXT("ok") : TEXT("missing"), T->Bikes[I].bV3 ? TEXT("(V3)") : TEXT(""));
 		return Out;
 	}
 	if (T->Shown.Num() == 0) return TEXT("AI bikers: none near");

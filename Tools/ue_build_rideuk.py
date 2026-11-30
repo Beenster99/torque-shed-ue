@@ -2347,8 +2347,16 @@ def prop_kit(L):
     # Ours, made by Tools/make_ride_props.py.
     folder = os.path.join(ride, "Props")
     ours = {}
+    # [178] (and the V3 (bought) bikes' AI versions, when this PC made them: Tools/blender_ai_bikers.py --bought writes
+    # them to BoughtAI at the top of the project, never in git nor in Data; imported here they go into the build cooked)
+    bought_ai = os.path.join(os.path.dirname(os.path.dirname(L.data_dir())), "BoughtAI")
     if os.path.isdir(folder) and any(f.endswith(".glb") for f in os.listdir(folder)):
         ours = L.import_glbs(folder, PROP_DEST)
+        bought_props = os.path.join(bought_ai, "Props")
+        if os.path.isdir(bought_props) and any(f.endswith(".glb") for f in os.listdir(bought_props)):
+            got = L.import_glbs(bought_props, PROP_DEST)
+            ours.update(got)
+            log("props: %d V3 AI bike models from BoughtAI/Props" % len(got))
         sme = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
         for name, mesh in ours.items():
             try:
@@ -2410,6 +2418,11 @@ def prop_kit(L):
     facade = {}
     if os.path.isdir(facade_folder) and any(f.endswith(".glb") for f in os.listdir(facade_folder)):
         facade = L.import_glbs(facade_folder, FACADE_DEST)
+        bought_facade = os.path.join(bought_ai, "Facade")
+        if os.path.isdir(bought_facade) and any(f.endswith(".glb") for f in os.listdir(bought_facade)):
+            got = L.import_glbs(bought_facade, FACADE_DEST)
+            facade.update(got)
+            log("facade: %d V3 AI riders' pieces from BoughtAI/Facade" % len(got))
         sme = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
         for name, mesh in facade.items():
             try:

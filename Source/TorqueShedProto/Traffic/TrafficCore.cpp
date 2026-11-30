@@ -735,7 +735,7 @@ void Stream::Drive(Vehicle& V, double Dt)
 	const double Half = Sp.Length * 0.5;
 	double Hold = 1e9;
 	for (const Vehicle& O : List)
-		if (&O != &V && O.Rail == V.Rail && O.Dir == V.Dir && !O.Out) Follow(V, O.S, SpecOf(O.Kind).Length * 0.5, Half, O.V * O.Dir * V.Dir, Hold);
+		if (&O != &V && O.Rail == V.Rail && O.Dir == V.Dir && (!O.Out || InWayOf(V, O))) Follow(V, O.S, SpecOf(O.Kind).Length * 0.5, Half, O.V * O.Dir * V.Dir, Hold);
 	// [178] (hub, build 177: ten cars stood nose to tail behind a bike stood in the road at Leyburn) A rider stood in its
 	// lane: after a few seconds stood behind them it goes round them, slowly, wide of them, when nothing is coming the
 	// other way (a two-way road wide enough, out of a junction); once out it carries on round.
@@ -767,6 +767,12 @@ void Stream::Drive(Vehicle& V, double Dt)
 				Clear = std::fabs(Put - Want) < 0.3;   // (room on the road for it)
 				for (const Vehicle& O : List)
 					if (Clear && O.Rail == V.Rail && O.Dir != V.Dir && (O.S - V.S) * V.Dir > -10.0 && (O.S - V.S) * V.Dir < 250.0) Clear = false;
+				// [stage 6, 178] (and not out into one going its way that's already out there, alongside or coming up
+				// behind: a biker filtering past, or another going round; 177 had a van pull out onto a biker)
+				for (const Vehicle& O : List)
+					if (Clear && &O != &V && O.Rail == V.Rail && O.Dir == V.Dir && (O.Out || O.Shift > 0.3)
+						&& (O.S - V.S) * V.Dir > -(Sp.Length * 0.5 + SpecOf(O.Kind).Length * 0.5 + 12.0) && (O.S - V.S) * V.Dir < Sp.Length * 0.5 + SpecOf(O.Kind).Length * 0.5 + 2.0)
+						Clear = false;
 				for (const Block& B : Blocks)
 					if (Clear && &B != Stood && B.Rail == V.Rail && (B.S - V.S) * V.Dir > -10.0 && (B.S - V.S) * V.Dir < 250.0 && B.V * V.Dir < -1.0) Clear = false;
 			}
@@ -838,6 +844,17 @@ bool Stream::PlaceAt(const Vehicle& V, double S, Place& P) const
 	P.Hz = At.Fz * V.Dir;
 	P.Y = At.Y;
 	return true;
+}
+
+bool Stream::InWayOf(const Vehicle& V, const Vehicle& O) const
+{
+	// [stage 6, 178] (one out of its lane, overtaking or filtering, but not yet clear of this one's path: a biker part
+	// way out or back in on a narrow road; a van ran into one in 178's biker test, ignoring it as out)
+	const Rail* R = RailOf(V.Rail);
+	if (!R || (O.S - V.S) * V.Dir < (SpecOf(V.Kind).Length + SpecOf(O.Kind).Length) * 0.5) return false;   // (ahead of it, not beside)
+	const double Keep = R->KeepLeft ? -1.0 : 1.0;
+	const double Mine = LaneOffset(*R, V.S, V.Dir, V.Kind) - Keep * V.Dir * V.Shift, Its = LaneOffset(*R, O.S, O.Dir, O.Kind) - Keep * O.Dir * O.Shift;
+	return std::fabs(Mine - Its) < SpecOf(V.Kind).HalfWidth + SpecOf(O.Kind).HalfWidth + 0.3;
 }
 
 void Stream::FollowOthers(const Vehicle& V, const Rail& R, double Half, double& Hold) const
@@ -1296,6 +1313,26 @@ bool Stream::Look(uint32_t Id, BrainIn& In) const
 	}
 	In.SightClear = Sight;
 	(void)Sp;
+	const double Keep = R->KeepLeft ? -1.0 : 1.0;
+	const double MyLane = LaneOffset(*R, Me->S, Me->Dir, Me->Kind);
+	const size_t MeI = size_t(Me - List.data());
+	const bool bPlaced = Places.size() == List.size() && MeI < Places.size();
+	// [stage 6, 178] (one close by: where its body is beside this one, as it is drawn, a rigid thing on its middle's
+	// heading; a bus's back swings across the inside of a tight corner, and a biker beside it there was drawn inside it)
+	auto Body = [&](size_t I, Near& N) {
+		if (!bPlaced) return;
+		const Place& Mp = Places[MeI];
+		const Place& Op = Places[I];
+		const double L = SpecOf(List[I].Kind).Length;
+		const double Dx = Mp.X - Op.X, Dz = Mp.Z - Op.Z;
+		// (only alongside, overlapping along the road: one ahead or behind is where its lane says, on a bend too)
+		if (std::fabs(N.Along) > (L + SpecOf(Me->Kind).Length) * 0.5 + 0.5) return;
+		if (Dx * Dx + Dz * Dz > (L * 0.5 + 6.0) * (L * 0.5 + 6.0) || std::fabs(Op.Y - Mp.Y) > 3.5) return;
+		const double A = Clamp(Dx * Op.Hx + Dz * Op.Hz, -L * 0.5, L * 0.5);
+		const Rail::Sample Here = R->At(Me->S);
+		const double Right = (Op.X + Op.Hx * A - Here.X) * -Here.Fz + (Op.Z + Op.Hz * A - Here.Z) * Here.Fx;
+		N.Across = (MyLane - Right) * Keep * Me->Dir;
+	};
 	for (const Vehicle& O : List)
 	{
 		if (&O == Me || O.Rail != Me->Rail) continue;
@@ -1309,11 +1346,48 @@ bool Stream::Look(uint32_t Id, BrainIn& In) const
 		N.Out = O.Out;
 		N.Group = O.Group;
 		N.Dir = O.Dir == Me->Dir ? 1 : -1;
+		// (its middle right of the road's: its lane's line less its shift towards the crown; then off this one's lane)
+		N.Across = (MyLane - (LaneOffset(*R, O.S, O.Dir, O.Kind) - Keep * O.Dir * O.Shift)) * Keep * Me->Dir;
+		Body(size_t(&O - List.data()), N);
 		if (O.Dir == Me->Dir && std::fabs(N.Along) < 200.0) In.Same.push_back(N);
 		else if (O.Dir != Me->Dir && N.Along > -50.0 && N.Along < 400.0) In.Oncoming.push_back(N);
 	}
-	const double Keep = R->KeepLeft ? -1.0 : 1.0;
-	const double MyLane = LaneOffset(*R, Me->S, Me->Dir, Me->Kind);
+	// [stage 6, 178] Those on other rails over the same road (a side road's rail carrying on along this one, a van gone
+	// wide round a stood rider on its own rail), placed along this rail as if on it: going its way or coming at it. The
+	// AI bikers rode through them in 177 ("two bikes conjoined"). Ones crossing its path are DriveBrain's (FollowOthers).
+	if (bPlaced)
+	{
+		const Place& Mp = Places[MeI];
+		for (size_t I = 0; I < List.size(); ++I)
+		{
+			const Vehicle& O = List[I];
+			if (I == MeI || O.Rail == Me->Rail) continue;
+			const Place& Op = Places[I];
+			const double Dx = Op.X - Mp.X, Dz = Op.Z - Mp.Z;
+			if (Dx * Dx + Dz * Dz > 400.0 * 400.0 || std::fabs(Op.Y - Mp.Y) > 3.5) continue;   // (far, or over or under it on a bridge)
+			const double Way = Op.Hx * Mp.Hx + Op.Hz * Mp.Hz;
+			if (std::fabs(Way) < 0.6) continue;
+			double Os = 0.0, Left = 0.0;
+			if (!R->Project(Op.X, Op.Z, R->At(Me->S).Half + 4.0, Os, Left, Me->S, 420.0)) continue;
+			if (std::fabs(Left) > R->At(Os).Half + 1.0) continue;   // (off this road: a road of its own beside it)
+			const int ODir = Way > 0.0 ? Me->Dir : -Me->Dir;
+			Near N;
+			N.Id = O.Id;
+			N.Kind = O.Kind;
+			N.Along = (Os - Me->S) * Me->Dir;
+			N.V = O.V * (Way > 0.0 ? 1.0 : -1.0);
+			N.Length = SpecOf(O.Kind).Length;
+			// (off its own lane's centre on this rail, towards the crown: from where it is across this road)
+			N.Shift = (LaneOffset(*R, Os, ODir, O.Kind) - (-Left)) * Keep * ODir;
+			N.Across = (MyLane - (-Left)) * Keep * Me->Dir;
+			Body(I, N);
+			N.Out = O.Out;
+			N.Group = O.Group;
+			N.Dir = Way > 0.0 ? 1 : -1;
+			if (N.Dir > 0 && std::fabs(N.Along) < 200.0) In.Same.push_back(N);
+			else if (N.Dir < 0 && N.Along > -50.0 && N.Along < 400.0) In.Oncoming.push_back(N);
+		}
+	}
 	for (const Block& B : Blocks)
 	{
 		if (B.Rail != Me->Rail) continue;
@@ -1328,6 +1402,7 @@ bool Stream::Look(uint32_t Id, BrainIn& In) const
 		N.Dir = std::fabs(B.V) > 1.0 ? (N.V > 0.0 ? 1 : -1) : (B.Dir == 0 || B.Dir == Me->Dir ? 1 : -1);
 		// (its offset right of the middle is -Left; off this vehicle's lane centre towards the crown)
 		N.Shift = (MyLane - (-B.Left)) * Keep * Me->Dir;
+		N.Across = N.Shift;
 		if (N.Dir > 0)
 		{
 			if (std::fabs(N.Along) < 200.0) In.Same.push_back(N);
@@ -1356,7 +1431,14 @@ void Stream::DriveBrain(Vehicle& V, double Dt)
 	Brains[size_t(V.Kind)](In, Out);
 	const KindSpec& Sp = SpecOf(V.Kind);
 	double Want = std::max(0.0, Out.TargetV);
-	if (const Rail* R = RailOf(V.Rail)) Want = std::min(Want, Junctions(V, *R, Dt));
+	if (const Rail* R = RailOf(V.Rail))
+	{
+		Want = std::min(Want, Junctions(V, *R, Dt));
+		// [stage 6, 178] and one stood or crawling across its path, or merging alongside off another rail: as the cars
+		double Hold = 1e9;
+		FollowOthers(V, *R, SpecOf(V.Kind).Length * 0.5, Hold);
+		Want = std::min(Want, Hold);
+	}
 	if (V.Stopped > 0.0)
 	{
 		V.Stopped -= Dt;
@@ -1527,6 +1609,10 @@ void Stream::CountChecks()
 				}
 			}
 			if (B.Rail != A.Rail || B.Dir != A.Dir || A.Out || B.Out) continue;
+			// [stage 6, 178] (side by side, clear of each other: a biker going by one pulled in to the verge for an oncoming one)
+			if (std::fabs((LaneOffset(*R, A.S, A.Dir, A.Kind) - A.Shift * (R->KeepLeft ? -1.0 : 1.0) * A.Dir) - (LaneOffset(*R, B.S, B.Dir, B.Kind) - B.Shift * (R->KeepLeft ? -1.0 : 1.0) * B.Dir))
+				> SpecOf(A.Kind).HalfWidth + SpecOf(B.Kind).HalfWidth + 0.1)
+				continue;
 			const double Clear = std::fabs(A.S - B.S) - (SpecOf(A.Kind).Length + SpecOf(B.Kind).Length) * 0.5;
 			if (Clear < -0.05)
 			{
