@@ -757,6 +757,15 @@ void RidePlan::PlanWholeJunctions(const std::vector<int>& Path)
 				}
 				for (const JunctionArm& Other : Arms) Used = Used || Other.Edge == Next;
 				if (Used) { if (WhyOn("WHOLE_WHY")) std::printf("followstop %zu why used\n", Ji); break; }
+				// ([stage 7] nor on to a short last edge into the next junction, the arm already long: its mouth then wanted on that
+				// edge, a metre or two of room before the junction, and the fork turned down, Bath's 16 m arm and then 2 m.
+				// WHOLE_FOLLOWSHORTOLD: followed on)
+				static const bool FollowShortOld = WhyOn("WHOLE_FOLLOWSHORTOLD");
+				static const double FollowShortLeast = WhyOn("WHOLE_FOLLOWSHORT") ? std::atof(std::getenv("WHOLE_FOLLOWSHORT")) : 12.0;
+				{
+					const int Fx = G.OtherEnd(Next, Fn);
+					if (!FollowShortOld && G.Edges[size_t(Next)].Length < FollowShortLeast && Run + Ed.Length >= FollowShortLeast && size_t(Fx) < JunctionOfNode.size() && JunctionOfNode[size_t(Fx)] >= 0 && JunctionOfNode[size_t(Fx)] != int(Ji)) break;
+				}
 				Run += Ed.Length;
 				Extra.push_back(Arm.Edge);
 				Arm.Edge = Next;
