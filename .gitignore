@@ -57,3 +57,9 @@ Data/BikesV2/_b_*
 /Data/BikesV2/ktm_1390sa.glb
 /Data/BikesV2/yamaha_tracer9.glb
 /Data/BikesV2/*.tsb
+
+# [178] The AI bikers' versions of the bought (V3) bikes and their riders (Tools/blender_ai_bikers.py --bought, made on
+# the PC from the bought bikes' game glbs): never committed either; Tools/ue_build_rideuk.py imports them when present.
+# The models sit outside Data (Data is staged into the packaged game as plain files); only their places are in Data.
+/BoughtAI/
+/Data/RideUK/Bought/

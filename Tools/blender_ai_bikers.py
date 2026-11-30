@@ -1,7 +1,7 @@
 """The AI bikers' bikes and riders (AI traffic stage 6, beenster Nov 30 2026: "we do want them to wave or nod at us as
 we pass them"). Plan: https://claude.ai/code/artifact/bc25348b-c815-43c7-93a5-f8fb4235845d
 
-Our own V2 bikes (Data/BikesV2/<brand>_<family>.glb; never the bought V3 bikes) ridden by our own rider
+Our own V2 bikes (Data/BikesV2/<brand>_<family>.glb) ridden by our own rider
 (Data/Rider/rider.glb and helmet.glb, Tools/make_rider.py), each cut into the few rigid pieces the game moves, so a
 road of AI bikers is drawn as instances with no skinned meshes:
 
@@ -26,6 +26,19 @@ each bike its wheels' axles, the shoulder and the neck are (World/TorqueAIBikers
     python Tools/blender_ai_bikers.py                # the models
     python Tools/blender_ai_bikers.py --render DIR   # and a review sheet of the close-up and far versions in DIR
     BIKES_ONLY=2 python Tools/blender_ai_bikers.py   # (the first two only: quicker, for trying)
+
+[178] beenster, Nov 30: AI bikers ride only V2 and V3 bikes. The V3 bikes (the bought ones, Data/BikesV2/bought.json) are
+never committed, so their AI versions aren't either: on the PC, after Tools/bought_bikes.py, with the bought bikes' game
+glbs in a folder,
+
+    python Tools/blender_ai_bikers.py --bought "G:/CGTrader Models/game"
+
+writes the same pieces for every V3 bike found there, numbered on from ours (SM_Prop_ai_bike_8 ...): the models into
+BoughtAI/Props and BoughtAI/Facade at the top of the repository (git-ignored, and outside Data so the packaged game never
+carries them as plain files: they go in cooked, as the bought bikes' licence wants), their places on each bike into
+Data/RideUK/Bought/ai_bikers_bought.json (git-ignored; the game reads it). Tools/ue_build_rideuk.py imports them with
+ours when they're there, and the game puts half its bikers on them.
+The head is ours (ai_head_0). With no V3 bike found it writes nothing and says so (the game rides V2 bikes only).
 """
 import json
 import math
@@ -49,6 +62,9 @@ RIDER = os.path.join(ROOT, "Data", "Rider")
 PROPS = os.path.join(ROOT, "Data", "RideUK", "Props")
 FACADE = os.path.join(ROOT, "Data", "RideUK", "Facade")
 TRAFFIC = os.path.join(ROOT, "Data", "RideUK", "Traffic")
+GLBS = BIKES        # (where the bikes' glbs are: ours in Data/BikesV2, the bought ones where --bought says)
+FIRST = 0           # (the first model's number: the bought ones go on from ours)
+BOUGHT = False
 
 # (our own V2 designs, a road's mix: naked, sport, adventure, cruiser, cafe, classic; two repainted)
 LINEUP_ALL = [
@@ -76,7 +92,7 @@ OWN, PAINT, TRIM, THIRD = 1.0, 0.66, 0.33, 0.0
 def bike_piece(model, paint, n, lod, piece):
     """One piece of an AI bike: "body" (all but the wheels), "front" or "rear" (that wheel about its axle)."""
     j = json.load(open(os.path.join(BIKES, model + ".json")))
-    P, T, mats = H.read_glb(os.path.join(BIKES, model + ".glb"))
+    P, T, mats = H.read_glb(os.path.join(GLBS, model + ".glb"))
     V = np.stack([P[:, 0], -P[:, 2], P[:, 1]], 1)   # (to the bike's frame: x forward from the rear axle, y left, z up)
     surf = j["surfaces"]
     pts = j["points_mm"]
@@ -139,6 +155,10 @@ def bike_piece(model, paint, n, lod, piece):
         bm.free()
     target = (BODY_FACES if piece == "body" else WHEEL_FACES)[lod]
     decimate(ob, target)
+    if BOUGHT:
+        # (the bought models are made of many more loose parts; a second and third go gets their far versions down)
+        for _ in range(2):
+            decimate(ob, target)
     stats = pts["stats"]
     # (the tyre added after the cut-down, so it stays round)
     if piece != "body":
@@ -197,7 +217,7 @@ def bike_piece(model, paint, n, lod, piece):
 def lamps(model, mid):
     """Where its headlamp and tail lamp are (the middle of their lenses), for the glow the game puts there."""
     j = json.load(open(os.path.join(BIKES, model + ".json")))
-    P, T, mats = H.read_glb(os.path.join(BIKES, model + ".glb"))
+    P, T, mats = H.read_glb(os.path.join(GLBS, model + ".glb"))
     V = np.stack([P[:, 0], -P[:, 2], P[:, 1]], 1)
     out = {}
     for key, slot, lens in (("headlamp", "headlight", ("lens_clear", "v2glass")), ("taillamp", "tail", ("lens_red",))):
@@ -532,12 +552,15 @@ def riders(lineup, info):
     helmet_rh = to_rh(helmet["P"])
     helmet_rgba = rider_colours(helmet["M"], helmet["C"][helmet["T"]].mean(1), None)
     written = {}
-    for n, (model, _paint) in enumerate(lineup):
+    for i, (model, _paint) in enumerate(lineup):
+        n = info[i]["n"]
         bj = json.load(open(os.path.join(BIKES, model + ".json")))
+        if model in V3_STYLE:
+            bj["family"] = V3_STYLE[model]   # (a V3 bike's "family" is its model's name: its style for the lean)
         posed, R, at, lean = pose_rider(sk, mesh, bj)
         shoulder = at["upperarm_l"]
         neck = at["head"]
-        info[n].update({"lean_deg": round(lean, 1),
+        info[i].update({"lean_deg": round(lean, 1),
                         "shoulder": [round(float(v), 4) for v in shoulder],
                         "neck": [round(float(v), 4) for v in neck],
                         "head_pitch_deg": round(math.degrees(math.atan2(R["head"][0, 2], R["head"][0, 0])), 2)})
@@ -553,8 +576,8 @@ def riders(lineup, info):
             written["SM_Prop_ai_arm_%d%s" % (n, sfx)] = write_rider_piece("SM_Prop_ai_arm_%d%s" % (n, sfx), ob, keys)
         print("rider on %-22s leant %5.1f deg" % (model, lean), flush=True)
     # (the head in its helmet: one for every bike, about the head joint at rest; the game turns it by the bike's
-    # head_pitch_deg and the nod)
-    for lod in range(3):
+    # head_pitch_deg and the nod; the V3 bikes' riders wear ours)
+    for lod in range(3 if not BOUGHT else 0):
         sfx = "" if lod == 0 else "_LOD%d" % lod
         K.clear()
         rest = mesh["rest_rh"]
@@ -593,18 +616,56 @@ def write_rows():
     json.load(open(K.KIT))
 
 
+# [178] The V3 bikes' styles (BikesV2/foundry/bought_models.py's "style"; the Multistrada bought_multistrada.py's): the
+# rider's lean on each is its style's, as on ours.
+V3_STYLE = {"ducati_multistrada": "Adventure", "ducati_panigale": "Sport", "indian_scout": "Cruiser", "triumph_trident": "Naked",
+            "ducati_monster": "Naked", "honda_cb1000gt": "Adventure", "kawasaki_eliminator": "Cruiser", "kawasaki_kle500": "Adventure",
+            "kawasaki_klr650": "Adventure", "kawasaki_ninja7": "Sport", "kawasaki_z650s": "Naked", "kawasaki_z900": "Naked",
+            "kawasaki_z1100": "Naked", "kawasaki_zh2": "Naked", "kawasaki_zx4rr": "Sport", "kawasaki_zx6r": "Sport",
+            "ktm_1390sa": "Adventure", "yamaha_tracer9": "Adventure"}
+
+
+def bought_lineup(folder):
+    """[178] The V3 bikes whose game glbs are in folder (bought.json's, by model name), in bought.json's order."""
+    rows = json.load(open(os.path.join(BIKES, "bought.json")))
+    out = []
+    for model in rows:
+        if model.startswith("_"):
+            continue
+        if os.path.exists(os.path.join(folder, model + ".glb")) and os.path.exists(os.path.join(BIKES, model + ".json")):
+            out.append((model, None))
+        else:
+            print("V3 bike %s: no %s.glb in %s, left out" % (model, model, folder), flush=True)
+    return out
+
+
 def main():
+    global GLBS, FIRST, BOUGHT, PROPS, FACADE, TRAFFIC, LINEUP
     args = sys.argv[1:]
+    out_json = "ai_bikers.json"
+    if "--bought" in args:
+        BOUGHT = True
+        GLBS = args[args.index("--bought") + 1]
+        FIRST = len(LINEUP_ALL)
+        LINEUP = bought_lineup(GLBS)[:int(os.environ.get("BIKES_ONLY", 99))]
+        base = os.path.join(ROOT, "BoughtAI")
+        PROPS, FACADE, TRAFFIC = os.path.join(base, "Props"), os.path.join(base, "Facade"), os.path.join(ROOT, "Data", "RideUK", "Bought")
+        out_json = "ai_bikers_bought.json"
+        if not LINEUP:
+            print("no V3 bikes' glbs in %s: nothing written (the AI bikers ride our V2 bikes only)" % GLBS)
+            return
+    os.makedirs(PROPS, exist_ok=True)
     os.makedirs(FACADE, exist_ok=True)
     os.makedirs(TRAFFIC, exist_ok=True)
     info = []
     sheet = []
-    for n, (model, paint) in enumerate(LINEUP):
+    for i, (model, paint) in enumerate(LINEUP):
+        n = FIRST + i
         j = json.load(open(os.path.join(BIKES, model + ".json")))
         pts = j["points_mm"]
         mid = (pts["front_axle"][0] + pts["rear_axle"][0]) / 2000.0
         st = pts["stats"]
-        info.append({"n": n, "model": model, "family": j["family"],
+        info.append({"n": n, "model": model, "family": j["family"], "v3": BOUGHT,
                      "front_axle": [round(pts["front_axle"][0] / 1000.0 - mid, 4), 0.0, round(pts["front_axle"][2] / 1000.0, 4)],
                      "rear_axle": [round(pts["rear_axle"][0] / 1000.0 - mid, 4), 0.0, round(pts["rear_axle"][2] / 1000.0, 4)],
                      "front_radius": st["front_radius"] / 1000.0, "rear_radius": st["rear_radius"] / 1000.0,
@@ -628,8 +689,12 @@ def main():
              "<2n+1>, its rider ai_rider_<n> and arm ai_arm_<n>, the head ai_head_0): places on the bike in metres, x forward from "
              "the middle of the wheelbase, y left, z up from the ground. The wheels are about their axles, the arm about "
              "the shoulder, the head about the head joint.")
-    json.dump({"about": about, "bikes": info}, open(os.path.join(TRAFFIC, "ai_bikers.json"), "w"), indent=1)
-    write_rows()
+    if BOUGHT:
+        about += (" [178] These are the V3 (bought) bikes' AI versions, made on the PC from their game glbs (--bought): never "
+                  "committed; numbered on from ours.")
+    json.dump({"about": about, "bikes": info}, open(os.path.join(TRAFFIC, out_json), "w"), indent=1)
+    if not BOUGHT:
+        write_rows()
     if "--render" in args:
         render(args[args.index("--render") + 1], info)
 
@@ -667,7 +732,7 @@ def render(out_dir, info):
             load(os.path.join(PROPS, "SM_Prop_ai_wheel_%d%s.glb" % (2 * n + 1, sfx)), b["rear_axle"])
             load(os.path.join(FACADE, "SM_Prop_ai_rider_%d%s.glb" % (n, sfx)), (0, 0, 0))
             load(os.path.join(FACADE, "SM_Prop_ai_arm_%d%s.glb" % (n, sfx)), b["shoulder"])
-            load(os.path.join(FACADE, "SM_Prop_ai_head_0%s.glb" % sfx), b["neck"])
+            load(os.path.join(ROOT, "Data", "RideUK", "Facade", "SM_Prop_ai_head_0%s.glb" % sfx), b["neck"])
             U = SimpleNamespace(name="ai_%d_%d" % (n, lod), parts=parts, title=b["model"])
             sc = R._scene([U])
             mat = bpy.data.materials.new("vc")

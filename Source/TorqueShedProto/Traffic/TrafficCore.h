@@ -210,6 +210,9 @@ struct Near
 	bool Out = false;      // overtaking
 	uint32_t Group = 0;    // a biker's group (Vehicle::Group)
 	bool Gesture = false;  // a rider nodding or waving now
+	// [stage 6, 178] where its middle is, m across from the BRAIN's vehicle's own lane centre (+ towards the crown), as
+	// it really is: lanes sit differently for a bike and a bus (LaneOffset by width), so Shift alone misplaces it
+	double Across = 0.0;
 };
 struct BrainIn
 {
@@ -395,6 +398,7 @@ private:
 	bool PlaceAt(const Vehicle& V, double S, Place& P) const;   // (where V would be at S along its rail)
 	// Vehicles on other rails over the same road (a side road's rail carries on along the ride's road): followed too.
 	void FollowOthers(const Vehicle& V, const Rail& R, double Half, double& Hold) const;
+	bool InWayOf(const Vehicle& V, const Vehicle& O) const;   // [178] (one out of its lane still across this one's path)
 	void Follow(const Vehicle& V, double OtherS, double OtherHalf, double Half, double OtherV, double& Hold) const;
 	void CountChecks();
 };

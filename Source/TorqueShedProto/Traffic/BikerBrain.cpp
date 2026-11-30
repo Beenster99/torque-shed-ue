@@ -453,9 +453,12 @@ Out Step(const Rider& R, State& S, const Road& Rd, const std::vector<Other>& Nea
 		{
 			if (!X.bSameWay || std::fabs(X.Across) > Rd.LaneWidth * 0.5 + 0.3) continue;
 			if (X.Ahead > 0.0 && X.Ahead < 35.0) bQueueAhead = true;
-			if (X.Ahead < 4.0 && X.Ahead > -X.Length - BikeLength - 3.0) bGapHere = false;
+			// (178: and one closing from behind given the room to slow: a car came on at 11 m/s into one slotting in at 4)
+			if (X.Ahead < 4.0 && X.Ahead > -X.Length - BikeLength - 3.0 - 2.5 * std::max(X.Speed - V, 0.0)) bGapHere = false;
 		}
-		if (Rd.NoPassAhead < 12.0) TargetSpeed = std::min(TargetSpeed, 2.0);   // (up to the line, and wait)
+		// (up to the line, and wait: but never on into a junction beside the queue, where a bus or lorry swings across
+		// the inside of its turn; 178, two bikers in York filtered round a bus's corner and ended up inside it, stood)
+		if (Rd.NoPassAhead < 12.0) TargetSpeed = std::min(TargetSpeed, bGapHere ? 2.0 : 0.0);
 		if ((!bQueueAhead || QueueSpeed > 10.0) && bGapHere)
 		{
 			S.M = Mode::Return;
@@ -476,6 +479,21 @@ Out Step(const Rider& R, State& S, const Road& Rd, const std::vector<Other>& Nea
 		}
 	}
 
+	// (178: never out across into the path of one coming the other way, near or alongside: a group's stagger, a filter
+	// up the crown line, a wait at a junction's line all give way to its width; 177 had bikers drawn inside oncoming
+	// buses. A pass sorts its own out: it yields back in.)
+	if (S.M != Mode::Pass && S.M != Mode::Yield)
+	{
+		double Cap = 1e9;
+		for (const Other& X : Near)
+			if (!X.bSameWay && X.Ahead > -(X.Length + BikeLength + 2.0) && X.Ahead < 60.0) Cap = std::min(Cap, X.Across - X.Width * 0.5 - 0.45 - BikeHalfWidth);
+		if (Cap < TargetAcross)
+		{
+			TargetAcross = std::max(Cap, -(Rd.LaneWidth * 0.5 - BikeHalfWidth - 0.2));
+			LatRate = std::max(LatRate, 2.0);
+			if (S.M == Mode::Filter && S.Across > TargetAcross + 0.3) TargetSpeed = 0.0;   // (no room beside the queue: wait)
+		}
+	}
 	// --- Speed: towards the target, keeping a gap behind whatever is in its strip ------------------------------------
 	{
 		// (a stopped or slow thing in the lane right ahead always counts, whatever the mode: never ride into it)
@@ -484,6 +502,10 @@ Out Step(const Rider& R, State& S, const Road& Rd, const std::vector<Other>& Nea
 		if (S.M == Mode::Filter || S.M == Mode::Pass)
 			for (const Other& X : Near)
 				if (X.Ahead > -0.5 && InPath(X, S.Across) && (!Block || X.Ahead < Block->Ahead)) Block = &X;
+		// (178: and whatever going its way is in the line it's riding or about to ride, wherever that is: moved over
+		// for one coming the other way on a narrow road, it rode through a van pulled onto the verge for it)
+		for (const Other& X : Near)
+			if (X.bSameWay && X.Ahead > -0.5 && (InPath(X, S.Across) || InPath(X, TargetAcross)) && (!Block || X.Ahead < Block->Ahead)) Block = &X;
 		const bool bLeader = Block != nullptr && Block->Ahead < 200.0;
 		const double Gap = bLeader ? Block->Ahead : 1e9;
 		const double Dv = bLeader ? V - Block->Speed : 0.0;
@@ -670,7 +692,6 @@ void Install(Stream& Traffic)
 
 		std::vector<Other>& Near = B->Near;
 		Near.clear();
-		const double Lanes = 0.5 * (Rd.LaneWidth + (Rd.OtherLaneWidth > 0.0 ? Rd.OtherLaneWidth : Rd.LaneWidth));
 		auto Add = [&](const TorqueTraffic::Near& N)
 		{
 			Other O;
@@ -681,7 +702,8 @@ void Install(Stream& Traffic)
 			O.Speed = N.V;
 			O.bSameWay = N.Dir > 0;
 			// (across from its lane's centre: a rider's is given so; a vehicle's own Shift is off its own lane's centre)
-			O.Across = N.Player ? N.Shift : (O.bSameWay ? N.Shift : Lanes - N.Shift);
+			// (178: where it really is across, from the stream: a bus's lane line isn't a bike's)
+			O.Across = N.Across;
 			O.PlayerId = N.Player ? N.RiderId : -1;
 			O.Group = N.Group != 0 ? int32_t(N.Group & 0x7fffffffu) : -1;
 			O.bPlayerGesture = N.Player && N.Gesture;

@@ -3,6 +3,8 @@
 // the stream's checks: none off its lane, overlapping another, the wrong way, or removed in view. Then rails made from
 // the roads beside the ride (a rider roaming off it), carried on through their junctions.
 #include "TrafficCore.h"
+#include "BikerBrain.h"
+#include "biker_watch.h"
 #include "TrafficRoads.h"
 #include "WorldRide.h"
 
@@ -11,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 using namespace TorqueWorld;
 
@@ -22,6 +25,7 @@ int TrafficRide(const RidePlan& Plan)
 	if (const char* Sd = std::getenv("WORLD_RIDE_TRAFFIC_SEED")) T.SeedRng = uint32_t(std::atoi(Sd));   // [stage 8] soak runs
 	T.Set.On = true;
 	T.Set.Bikers = true;
+	Bikers::Install(T);   // [stage 6] the AI bikers ridden by their own brain, as the game installs it
 	if (const char* A = std::getenv("WORLD_RIDE_TRAFFIC_AMOUNT")) T.Set.Amount = std::atof(A);
 	Rail Road;
 	if (!RailFor(Plan, Plan.Road.front().At.X, Plan.Road.front().At.Z, Road))
@@ -63,6 +67,9 @@ int TrafficRide(const RidePlan& Plan)
 	Riders[0].Id = 1;
 	T.SetRiderRail(1, RoadId);
 	double S = R.SMin() + 5.0, Tm = 0.0, MostOut = 0.0, SumOut = 0.0;
+	BikerWatch Watch;
+	const bool bStand = std::getenv("WORLD_RIDE_TRAFFIC_STAND") && std::string(std::getenv("WORLD_RIDE_TRAFFIC_STAND")) != "0";
+	double StoodAt = R.SMin(), StandFor = 0.0;
 	std::vector<uint32_t> Buses;
 	int Steps = 0, FeedersMade = 0, OnFeeders = 0, FeederStops = 0, DualHalves = 0;
 	double FedAt = -1e9, FeedMs = 0.0;
@@ -103,7 +110,19 @@ int TrafficRide(const RidePlan& Plan)
 		T.Set.Clock = Tm;
 		// The rider: at the limit or the bend's speed (a bike's 5 m/s^2 sideways), in its lane.
 		const Rail::Sample At = R.At(S);
-		const double V = std::min(At.Limit, std::sqrt(5.0 / std::max(std::fabs(R.Curvature(S)), 0.0005)));
+		double V = std::min(At.Limit, std::sqrt(5.0 / std::max(std::fabs(R.Curvature(S)), 0.0005)));
+		// [stage 6] WORLD_RIDE_TRAFFIC_STAND=1: the rider stops in its lane for a minute every 2 km (looking at the view,
+		// as beenster was when two bikers were seen stuck together in 177), so traffic and bikers come by a stood rider
+		if (bStand && !At.Junction && S - StoodAt > 2000.0)
+		{
+			StandFor += Dt;
+			V = 0.0;
+			if (StandFor > 60.0)
+			{
+				StoodAt = S;
+				StandFor = 0.0;
+			}
+		}
 		S += V * Dt;
 		const double Left = (R.KeepLeft ? 1.0 : -1.0) * At.Half * 0.45;
 		Riders[0].X = At.X + At.Fz * Left;
@@ -113,6 +132,7 @@ int TrafficRide(const RidePlan& Plan)
 		Riders[0].Vz = At.Fz * V;
 		T.Step(Dt, Riders);
 		Tm += Dt;
+		Watch.Look(T, Dt, Tm);
 		MostOut = std::max(MostOut, double(T.Vehicles().size()));
 		for (const Vehicle& Ve : T.Vehicles())
 			if (const Rail* Vr = T.RailOf(Ve.Rail)) OnFeeders += Vr->Feeder ? 1 : 0;
@@ -131,6 +151,7 @@ int TrafficRide(const RidePlan& Plan)
 	Fails += (C.RanRed > 0) + (C.Collisions > 0) + (C.LongestWait > 120.0);
 	std::printf("traffic: %d of the side roads' rails are mostly one way (a dual's other half, or one-way streets)\n", DualHalves);
 	std::printf("traffic: single track: pulled over %d times, squeezed %d steps (worst %.2f m short)\n", C.PulledOver, C.Squeezed, C.WorstSqueeze);
+	Fails += Watch.Report(T);
 	std::printf("traffic: towns: %d buses out, called at stops %d times\n", int(Buses.size()), C.BusCalls);
 	Fails += C.WorstSqueeze > 0.3;
 	// [178] The robot rider (TorqueBikePawn's -TorqueAutoRide) on its own side, round the roundabouts: a bike as a point
