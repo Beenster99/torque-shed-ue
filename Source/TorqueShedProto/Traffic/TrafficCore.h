@@ -94,6 +94,7 @@ struct RailStop
 	                           // its lines doesn't hold up the others)
 	int Turn = 0;              // where the rail goes on from it: -1 turns left, +1 right, 0 straight on (its indicator)
 };
+constexpr double SmoothM = 3.0;        // [178] a rail's line as driven: the laid line smoothed over this (twice) either side
 constexpr double SignalCycle = 60.0;   // (TorqueWorld::RidePlan::SignalCycle)
 
 // A road as one line: the road a rider is on, carried on through its junctions (TrafficRoads.cpp). S may start below 0
@@ -120,7 +121,8 @@ public:
 	double SMin() const { return Pts.empty() ? 0.0 : Pts.front().S; }
 	double SMax() const { return Pts.empty() ? 0.0 : Pts.back().S; }
 	bool Valid() const { return Pts.size() >= 2; }
-	Sample At(double S) const;
+	Sample At(double S, bool Laid = false) const;   // (Laid: the points' own straight pieces, unsmoothed: quicker, for widths and flags)
+	void Averaged(double S, double W, double& X, double& Z) const;   // [178] the laid line's average place over S +- W
 	// The bend at S: 1/m, + bending right the way S grows (seen from above, x east, z south).
 	double Curvature(double S) const;
 	// The point of the rail nearest (X, Z) within Reach: its S, and how far to the left of the middle (the way S grows)
@@ -421,4 +423,9 @@ bool AimRider(const Rail& R, double X, double Z, double Hx, double Hz, double Lo
 // [178] The robot rider's most speed for the traffic ahead of it in its path (going its way, or stood): it hangs back 2 s
 // behind one and stops 6 m short of one stood. (X, Z), (Hx, Hz), V the bike's place, heading, m/s.
 double RiderHoldFor(const std::vector<VehicleView>& Shown, double X, double Z, double Hx, double Hz, double V, double Brake = 3.0);
+// [178] (beenster on 177: "a number of cars without colour, they're just greyish matte. Can we look into this and have
+// more colour varieties?") A car's paint from its id (the same on every machine): Britain's mix (greys, black, white
+// and blues the most, then silver, reds, greens, oranges, yellows, bronzes), a little brighter than the road's own
+// share of grey. Linear base colour, 0 to 1. Its name for the log and tests.
+const char* CarPaint(uint32_t Id, float Out[3]);
 } // namespace TorqueTraffic
