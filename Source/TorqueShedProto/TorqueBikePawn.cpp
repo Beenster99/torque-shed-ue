@@ -4078,7 +4078,11 @@ void ATorqueBikePawn::ShowHead(bool bShow)
 		if (RiderHelmet) RiderHelmet->SetVisibility(bShow && bRiderShown, true);   // (its decal skins with it)
 		// [first person] The body goes from your own view with the head (the rig's body here; the
 		// MetaHuman's in ShowRiderAvatar).
-		if (RiderBody) RiderBody->SetOwnerNoSee(!bShow);
+		if (RiderBody)
+		{
+			RiderBody->SetOwnerNoSee(!bShow);
+			RiderBody->SetVisibleInRayTracing(bShow);   // [round 178] (no black body in the mirrors: FTorqueAvatar::SetBodyOwnerHidden)
+		}
 		ShowRiderAvatar();
 		return;
 	}

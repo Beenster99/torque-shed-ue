@@ -1331,6 +1331,11 @@ void FTorqueAvatar::SetBodyOwnerHidden(bool bHide)
 		for (const TWeakObjectPtr<USceneComponent>& H : Hair)
 			if (H.Get() == C) return;
 		if (C->bOwnerNoSee != bHide) C->SetOwnerNoSee(bHide);
+		// [round 178] Out of the ray-traced scene too while hidden: the mirrors look back at the rider,
+		// Lumen's screen trace no longer finds the hidden body, and its hardware rays hit a skinned mesh
+		// with no surface cache, black (build 177: the Trident's mirror glasses solid black in first
+		// person). This machine's view only; the others' copies of this bike are untouched.
+		if (C->bVisibleInRayTracing == bHide) C->SetVisibleInRayTracing(!bHide);
 	};
 	Hide(Driver);
 	for (const TWeakObjectPtr<USceneComponent>& P : Parts) Hide(Cast<UPrimitiveComponent>(P.Get()));
@@ -1562,6 +1567,7 @@ void FTorqueAvatar::SetJacket(int32 Which)
 	J->SetLeaderPoseComponent(Driver, true);
 	J->SetVisibility(bBodyShown, false);
 	J->SetOwnerNoSee(bBodyOwnerHidden);   // [first person]
+	J->SetVisibleInRayTracing(!bBodyOwnerHidden);
 	JacketPart = J;
 	Parts.Add(J);
 	if (USceneComponent* Top = TopGarment()) Top->SetVisibility(false, false);   // the shirt under it (it clipped through)
