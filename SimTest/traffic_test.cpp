@@ -588,6 +588,28 @@ int main()
 		Expect(Buses >= 20 && Called > Buses / 3 && Called < Buses && BadDwell == 0 && NotIn == 0 && NoInd == 0 && CarsStood == 0,
 			"bus stop: buses pull in and stand 8-25 s at most stops, indicate out, cars go by");
 	}
+	// --- [178] the robot rider hangs back behind traffic in its path, stops short of one stood, ignores the oncoming ---
+	{
+		std::vector<VehicleView> Shown(3);
+		Shown[0].Kind = EKind::Hatchback;   // stood in its path 40 m ahead
+		Shown[0].X = 40.0;
+		Shown[1].Kind = EKind::LorryRigid;  // coming the other way in the other lane... and one in its path
+		Shown[1].X = 30.0;
+		Shown[1].Z = -3.0;
+		Shown[1].Yaw = 3.14159;
+		Shown[1].V = 20.0;
+		Shown[2].Kind = EKind::Saloon;      // going its way 80 m ahead at 10 m/s
+		Shown[2].X = 80.0;
+		Shown[2].V = 10.0;
+		const double Stood = RiderHoldFor(Shown, 0.0, 0.0, 1.0, 0.0, 16.0);
+		Shown[0].X = -40.0;                  // (behind it now)
+		const double Behind = RiderHoldFor(Shown, 0.0, 0.0, 1.0, 0.0, 16.0);
+		Shown[2].X = 20.0;
+		const double Close = RiderHoldFor(Shown, 0.0, 0.0, 1.0, 0.0, 16.0);
+		std::printf("robot rider and traffic: %.1f m/s with one stood 40 m ahead, %.1f with one going at 10 m/s 80 m ahead, %.1f 20 m behind it\n", Stood, Behind, Close);
+		Expect(Stood < 14.0 && Stood > 5.0 && Behind > 16.0 && Close < 11.0 && Close > 5.0,
+			"robot rider: brakes for one stood in its path, follows one going its way, not the oncoming");
+	}
 	std::printf("%s (%d failed)\n", Fails ? "FAILED" : "ALL PASSED", Fails);
 	return Fails ? 1 : 0;
 }

@@ -70,6 +70,10 @@ public:
 	// For the log and TorqueShedTest traffic:<what>: "status" (how many, wanted, cap, cost), "check" (the stream's checks),
 	// "near" (the nearest vehicle), "goto" (our bike put on the road ahead of the nearest vehicle coming towards it).
 	static FString Test(const UWorld* InWorld, const FString& What, ATorqueBikePawn* Bike = nullptr);
+	// [178] The robot rider's (TorqueBikePawn's -TorqueAutoRide) point to steer for: on its own side of the ride's road, on
+	// the lane line, round roundabouts the way the road goes (TorqueTraffic::AimRider). (X, Z) and (Hx, Hz) the bike's place
+	// and heading (the ride's frame). False with no ride plan here (a client), or off the road: it steers by its route.
+	static bool RobotAim(const UWorld* InWorld, double X, double Z, double Hx, double Hz, double Look, TorqueTraffic::RiderAim& Out);
 
 	static constexpr double DrawM = 1000.0;      // vehicles drawn within this of the camera (they despawn at 950 m)
 	static constexpr double ShadowM = 150.0;     // and cast shadows within this
@@ -88,6 +92,10 @@ public:
 private:
 	std::shared_ptr<TorqueWorld::RidePlan> Plan;
 	std::unique_ptr<TorqueTraffic::Stream> Traffic;
+	// [178] the robot rider's rail (the ride's road), the plan it was made from, where it was along it, when to try again
+	std::unique_ptr<TorqueTraffic::Rail> RobotRail;
+	std::shared_ptr<TorqueWorld::RidePlan> RobotPlan;
+	double RobotHint = TorqueTraffic::NaN, RobotRetry = 0.0;
 	std::vector<TorqueTraffic::VehicleView> Shown;
 	bool bHost = true;
 	int32 SeenSeq = -1;

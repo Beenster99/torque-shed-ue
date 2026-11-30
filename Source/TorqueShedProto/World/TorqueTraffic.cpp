@@ -857,6 +857,36 @@ bool ATorqueTraffic::AnyNear(const UWorld* InWorld, double X, double Z, double R
 	return false;
 }
 
+bool ATorqueTraffic::RobotAim(const UWorld* InWorld, double X, double Z, double Hx, double Hz, double Look, TorqueTraffic::RiderAim& Out)
+{
+	ATorqueTraffic* T = TTR::Of(InWorld);
+	if (!T || !T->Plan || !InWorld) return false;
+	const double Now = InWorld->GetTimeSeconds();
+	if (T->RobotPlan != T->Plan || !T->RobotRail)
+	{
+		// (made once for the ride, again for a new plan; off the road, tried again each second)
+		if (T->RobotPlan == T->Plan && Now < T->RobotRetry) return false;
+		T->RobotPlan = T->Plan;
+		T->RobotRetry = Now + 1.0;
+		T->RobotHint = TorqueTraffic::NaN;
+		T->RobotRail = std::make_unique<TorqueTraffic::Rail>();
+		if (!TorqueTraffic::RailFor(*T->Plan, X, Z, *T->RobotRail))
+		{
+			T->RobotRail.reset();
+			return false;
+		}
+		UE_LOG(LogTemp, Log, TEXT("Torque traffic: the robot rider keeps to its lane on the ride's road (%.1f km)"),
+			(T->RobotRail->SMax() - T->RobotRail->SMin()) / 1000.0);
+	}
+	if (!TorqueTraffic::AimRider(*T->RobotRail, X, Z, Hx, Hz, Look, T->RobotHint, Out))
+	{
+		T->RobotRail.reset();
+		return false;
+	}
+	T->RobotHint = Out.S;
+	return true;
+}
+
 FString ATorqueTraffic::Test(const UWorld* InWorld, const FString& What, ATorqueBikePawn* Bike)
 {
 	ATorqueTraffic* T = TTR::Of(InWorld);

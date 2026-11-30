@@ -133,6 +133,89 @@ int TrafficRide(const RidePlan& Plan)
 	std::printf("traffic: single track: pulled over %d times, squeezed %d steps (worst %.2f m short)\n", C.PulledOver, C.Squeezed, C.WorstSqueeze);
 	std::printf("traffic: towns: %d buses out, called at stops %d times\n", int(Buses.size()), C.BusCalls);
 	Fails += C.WorstSqueeze > 0.3;
+	// [178] The robot rider (TorqueBikePawn's -TorqueAutoRide) on its own side, round the roundabouts: a bike as a point
+	// steered by pure pursuit at AimRider's point, its turn limited to 0.55 rad of lean, at 36 mph or the bends' speed.
+	{
+		double X = 0.0, Z = 0.0, Hx = 1.0, Hz = 0.0, V = 0.0, Hint = NaN;
+		int WayDir = 1;
+		{
+			const double S0 = R.SMin() + 5.0;
+			const Rail::Sample A = R.At(S0);
+			const double Lane = (R.KeepLeft ? -1.0 : 1.0) * std::max(0.6, A.Half * 0.5);
+			X = A.X - A.Fz * Lane;
+			Z = A.Z + A.Fx * Lane;
+			Hx = A.Fx;
+			Hz = A.Fz;
+		}
+		const double Want = 36.0 / 2.23694, RDt = 1.0 / 30.0;
+		int RSteps = 0, WrongSide = 0, Lost = 0, RingSteps = 0, Island = 0, OffRing = 0, Anti = 0;
+		double SumErr = 0.0, WorstErr = 0.0, Ridden = 0.0;
+		std::vector<int> RingsSeen;
+		for (double RTm = 0.0; RTm < 3.0 * 3600.0; RTm += RDt)
+		{
+			RiderAim Aim;
+			// (the look ahead: as the bike's robot, no further than a tight bend's own radius or so)
+			double Look = 6.0 + 0.6 * V;
+			if (!std::isnan(Hint))
+			{
+				double Tight = 0.0;
+				for (double D = 0.0; D <= 20.0; D += 2.0) Tight = std::max(Tight, std::fabs(R.Curvature(Hint + D * WayDir)));
+				if (Tight > 1e-3) Look = std::max(4.0, std::min(Look, 0.9 / Tight));
+			}
+			if (!AimRider(R, X, Z, Hx, Hz, Look, Hint, Aim))
+			{
+				++Lost;
+				break;
+			}
+			Hint = Aim.S;
+			WayDir = Aim.Dir;
+			if ((Aim.Dir > 0 && Aim.S > R.SMax() - 20.0) || (Aim.Dir < 0 && Aim.S < R.SMin() + 20.0)) break;
+			const Rail::Sample Here = R.At(Aim.S);
+			// (its place: how far off its lane line, and on the wrong side of the middle, away from junctions and rings)
+			bool OnRing = false;
+			for (size_t Ri = 0; Ri < Plan.RoadRings.size(); ++Ri)
+			{
+				const auto& Rg = Plan.RoadRings[Ri];
+				if (std::hypot(X - Rg.Mid.X, Z - Rg.Mid.Z) > Rg.Radius + Rg.Half + 2.0) continue;
+				const double Off = Rg.OffOf(TorqueWorld::P2(X, Z));
+				if (Off > Rg.Half + 0.5) continue;   // (outside it: on an arm)
+				OnRing = true;
+				++RingSteps;
+				if (std::find(RingsSeen.begin(), RingsSeen.end(), int(Ri)) == RingsSeen.end()) RingsSeen.push_back(int(Ri));
+				Island += Off < -Rg.Half;
+				OffRing += std::fabs(Off) > Rg.Half;
+				// (clockwise seen from above, x east and z south: (X - Mid) x heading > 0)
+				if (V > 1.0) Anti += (X - Rg.Mid.X) * Hz - (Z - Rg.Mid.Z) * Hx < 0.0;
+			}
+			if (!OnRing && !Here.Junction)
+			{
+				++RSteps;
+				const double Err = std::fabs(Aim.Right - Aim.Lane);
+				SumErr += Err;
+				WorstErr = std::max(WorstErr, Err);
+				WrongSide += Here.Half >= 2.5 && Here.OneWay == 0 && (R.KeepLeft ? Aim.Right > 0.0 : Aim.Right < 0.0);
+			}
+			// The bike: speed to the bends', and turned towards the point as far as 0.55 rad of lean lets it.
+			const double Go = std::min(Want, Aim.Speed);
+			V = Go > V ? std::min(Go, V + 3.0 * RDt) : std::max(Go, V - 5.0 * RDt);
+			const double Tx = Aim.X - X, Tz = Aim.Z - Z, D = std::max(std::hypot(Tx, Tz), 1.0);
+			const double Err = std::atan2(Hx * Tz - Hz * Tx, Hx * Tx + Hz * Tz);   // (+ to the right: x east, z south)
+			double Curv = 2.0 * std::sin(Err) / D;
+			const double Most = 9.81 * std::tan(0.55) / std::max(V * V, 1.0);
+			Curv = std::max(-Most, std::min(Most, Curv));
+			const double Turn = Curv * V * RDt;
+			const double Nx = Hx * std::cos(Turn) - Hz * std::sin(Turn), Nz = Hx * std::sin(Turn) + Hz * std::cos(Turn);
+			Hx = Nx;
+			Hz = Nz;
+			X += Hx * V * RDt;
+			Z += Hz * V * RDt;
+			Ridden += V * RDt;
+		}
+		std::printf("traffic: robot rider: %.1f km ridden, off its lane line %.2f m on average (worst %.2f m), wrong side of the middle %d of %d steps; "
+			"%zu roundabouts, %d steps on a ring (%d over the island, %d off the ring, %d going anticlockwise)%s\n",
+			Ridden / 1000.0, SumErr / std::max(RSteps, 1), WorstErr, WrongSide, RSteps, RingsSeen.size(), RingSteps, Island, OffRing, Anti, Lost ? ", LOST the road" : "");
+		Fails += Lost > 0 || Island > 0 || Anti > RingSteps / 20 || WrongSide > RSteps / 200 || SumErr / std::max(RSteps, 1) > 0.5;
+	}
 	// Rails for riders roaming off the ride: the middle of some of the roads beside it.
 	int Made = 0, Tried = 0;
 	double Longest = 0.0;
