@@ -163,6 +163,7 @@ struct Vehicle
 	bool Pulled = false;   // [stage 7] pulled over (single track) to let one by
 	uint32_t YieldTo = 0;  // [stage 7] the one it is letting by (kept till it is past, so the two never swap)
 	double Dwell = NaN;    // [stage 7] a bus stood at a stop: seconds still to stand
+	double HeldT = 0.0;    // [178] how long it has stood behind a rider stood in its lane (then it goes round them)
 };
 
 // Where a vehicle is drawn: its middle on the road, its heading, how it leans (bikers), what it is doing.

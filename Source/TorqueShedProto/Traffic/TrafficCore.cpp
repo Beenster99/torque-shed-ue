@@ -736,12 +736,54 @@ void Stream::Drive(Vehicle& V, double Dt)
 	double Hold = 1e9;
 	for (const Vehicle& O : List)
 		if (&O != &V && O.Rail == V.Rail && O.Dir == V.Dir && !O.Out) Follow(V, O.S, SpecOf(O.Kind).Length * 0.5, Half, O.V * O.Dir * V.Dir, Hold);
+	// [178] (hub, build 177: ten cars stood nose to tail behind a bike stood in the road at Leyburn) A rider stood in its
+	// lane: after a few seconds stood behind them it goes round them, slowly, wide of them, when nothing is coming the
+	// other way (a two-way road wide enough, out of a junction); once out it carries on round.
+	const Block* Round = nullptr;
+	double RoundShift = 0.0;
+	{
+		const Block* Stood = nullptr;
+		for (const Block& B : Blocks)
+		{
+			if (B.Rail != V.Rail || !(B.Dir == 0 || B.Dir == V.Dir) || std::fabs(B.V) > 0.5) continue;
+			const double Along = (B.S - V.S) * V.Dir;
+			if (Along < -Half - 3.0 || Along > 30.0) continue;
+			if (!Stood || Along < (Stood->S - V.S) * V.Dir) Stood = &B;
+		}
+		if (!Stood) V.HeldT = 0.0;
+		else if (V.V < 0.5) V.HeldT += Dt;
+		if (Stood && At.OneWay == 0 && At.Half >= 2.5 && !At.Junction && (V.HeldT > 3.0 || V.Shift > 0.3))
+		{
+			const double Keep = R->KeepLeft ? -1.0 : 1.0;
+			const double Lane = LaneOffset(*R, V.S, V.Dir, V.Kind);
+			// (wide of them on the crown side: its right of the middle the way S grows, then the shift that puts it there)
+			const double Want = -Stood->Left + (-Keep * V.Dir) * (Sp.HalfWidth + 1.4);
+			const double Edge = At.Half - Sp.HalfWidth - 0.1;
+			const double Put = Clamp(Want, -Edge, Edge);
+			RoundShift = std::max(0.0, (Lane - Put) * Keep * V.Dir);
+			bool Clear = V.Shift > 0.3;   // (out already: carries on)
+			if (!Clear)
+			{
+				Clear = std::fabs(Put - Want) < 0.3;   // (room on the road for it)
+				for (const Vehicle& O : List)
+					if (Clear && O.Rail == V.Rail && O.Dir != V.Dir && (O.S - V.S) * V.Dir > -10.0 && (O.S - V.S) * V.Dir < 250.0) Clear = false;
+				for (const Block& B : Blocks)
+					if (Clear && &B != Stood && B.Rail == V.Rail && (B.S - V.S) * V.Dir > -10.0 && (B.S - V.S) * V.Dir < 250.0 && B.V * V.Dir < -1.0) Clear = false;
+			}
+			if (Clear) Round = Stood;
+		}
+	}
 	for (const Block& B : Blocks)
-		if (B.Rail == V.Rail && (B.Dir == 0 || B.Dir == V.Dir)) Follow(V, B.S, 1.1, Half, B.V * V.Dir, Hold);
+		if (B.Rail == V.Rail && (B.Dir == 0 || B.Dir == V.Dir))
+		{
+			if (&B == Round && V.Shift >= RoundShift - 0.3) continue;   // (out round them: not in its way)
+			Follow(V, B.S, 1.1, Half, B.V * V.Dir, Hold);
+		}
+	if (Round) Hold = std::min(Hold, 6.0);
 	FollowOthers(V, *R, Half, Hold);
 	Allow = std::min(Allow, Hold);
 	if (Dt > 0.0) Allow = std::min(Allow, Junctions(V, *R, Dt));
-	V.ShiftWant = 0.0;
+	V.ShiftWant = Round ? RoundShift : 0.0;
 	if (V.Kerb)
 	{
 		// (a bus pulling in to its stop: its kerb side 0.3 m in from the road's edge)
