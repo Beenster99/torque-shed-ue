@@ -2095,6 +2095,10 @@ public:
 	void RingPiece(int Junction, RideMesh& Out, WholeShape* Shape) const;
 	void PlanWholeRing(size_t Junction, const std::vector<char>& OnRide);
 	std::unordered_map<int, int> WholeRingOf;   // a ring in RoadRings -> its whole place
+	// [stage 7] A junction place's runtime grade for traffic: true when it is built whole (a roundabout's own place, or the
+	// place its ring was built whole as). On the UK check whole junctions fail 7% of the time against 41% for those turned
+	// down. A place out of range or not built whole: false.
+	bool JunctionPasses(int Place) const;
 	double WholeRingTop(int Ring, const P2& At) const;   // its tarmac's surface at a point, NaN unless built whole
 	static constexpr double WholeRingFall = 0.015, WholeRingFlareLeast = 4.0, WholeRingPairLong = 40.0, WholeRingArmLeast = 25.0, WholeGyrLeast = 15.0;
 	double MouthCut(int Which, int End) const;   // [smooth junctions 3b] a mouth on the ride's road drawn whole: where its road's own rows start (-1: the old way)

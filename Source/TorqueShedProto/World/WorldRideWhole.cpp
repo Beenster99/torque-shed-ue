@@ -1327,6 +1327,16 @@ double RidePlan::WholeCut(int Which, int End) const
 	return It == WholeEnds.end() ? 0.0 : It->second.second;
 }
 
+bool RidePlan::JunctionPasses(int Place) const
+{
+	if (!WholeJunctions || Place < 0 || size_t(Place) >= JunctionPlaces.size() || size_t(Place) >= WholeOf.size()) return false;
+	if (WholeOf[size_t(Place)].Ok) return true;
+	const int Ring = JunctionPlaces[size_t(Place)].Ring;
+	if (Ring < 0) return false;
+	const auto It = WholeRingOf.find(Ring);
+	return It != WholeRingOf.end() && size_t(It->second) < WholeOf.size() && WholeOf[size_t(It->second)].Ok;
+}
+
 bool RidePlan::WholeHidden(int Which) const
 {
 	return WholeJunctions && WholeInside.count(Which) > 0;
