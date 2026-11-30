@@ -508,11 +508,13 @@ def road_material_scanned(L, tex, roles):
                       g.op(unreal.MaterialExpressionSaturate, g.op(unreal.MaterialExpressionMultiply, valong, const_b=5.0)))
         mud_patch = g.op(unreal.MaterialExpressionSaturate, g.op(unreal.MaterialExpressionAdd, g.op(unreal.MaterialExpressionMultiply, wob, const_b=1.6), const_b=1.0))
         mud = g.op(unreal.MaterialExpressionMultiply, g.op(unreal.MaterialExpressionMultiply, mud_in, mud_patch), const_b=0.95)
-        grit = [g.lerp(grit[0], g.op(unreal.MaterialExpressionMultiply, grit[0], g.const((0.7, 0.6, 0.45))), mud), grit[1],
-                g.lerp(grit[2], g.const(0.9), mud, a_out="R" if grit[2].get_class().get_name() == "MaterialExpressionTextureSample" else "")]
+        # ([Nov 30, build 177 at Little Langdale] beenster saw it as a pale grey strip down the road's edge: at 0.9 roughness
+        # and the tarmac's 0.4 specular, a low sun's glancing sheen washed it out lighter than the tarmac. Now it keeps the
+        # tarmac's own roughness and takes the land's low specular, as the grass does, so it reads as earth, darker.)
+        grit = [g.lerp(grit[0], g.op(unreal.MaterialExpressionMultiply, grit[0], g.const((0.7, 0.6, 0.45))), mud), grit[1], grit[2]]
         verge = g.mix(grit, lawn, lawny)
         road = g.mix(road, verge, vnear)
-        verge_spec = g.op(unreal.MaterialExpressionMultiply, vnear, lawny)   # (the grass's own share: the land's low specular)
+        verge_spec = g.op(unreal.MaterialExpressionMultiply, vnear, g.op(unreal.MaterialExpressionMax, lawny, mud))   # (the grass's and the earth's share: the land's low specular)
         # ([road edges, Nov 30] the white lines worn (World/WorldRide's RoadPiece: the paint's vertex alpha one less its wear,
         # a B road's edge lines faded most): in patches along the line by the same wobble, and speckled at a few
         # centimetres, the tarmac's own scan showing where the paint has gone; what is left a little dirtier)

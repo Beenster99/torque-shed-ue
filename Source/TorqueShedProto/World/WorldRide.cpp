@@ -3417,11 +3417,50 @@ void RidePlan::RoadPiece(int Which, int First, int Last, RideMesh& Out) const
 				Out.OriginX = Ox;   // (AppendMesh takes the first part's when this has none yet: the same)
 				Out.OriginZ = Oz;
 				for (int Ji : Rings) WholePiece(Ji, Out);
+				VergeLandColours(Out);
 				return;
 			}
 		}
 	}
 	RoadPieceIn(Which, First, Last, -1e18, 1e18, std::nan(""), std::nan(""), Out);
+	VergeLandColours(Out);
+}
+
+void RidePlan::VergeLandColours(RideMesh& Out) const
+{
+	// [road edges, Nov 30] (beenster on 176 near Fenstanton: "the fade through is far too visible, poorly matched on
+	// colour". The grass M_RideRoad draws over the road's worn edge was always the plain lawn's, a bright green
+	// strip between the grey tarmac and a field the land draws gold, straw or olive by its cover. Now each vertex of
+	// that band (its colour on the verge's key line, Verge to VergeGrass, the whole junctions' and rings' too)
+	// carries the land's own colour there, relative to plain grass's (as M_RideLandScan tints by it): red and blue
+	// in UV1, green over 4 in its alpha (which only the tarmac's puddles read). M_RideRoad grades the grass by it
+	// exactly as the land does, so the road's grass and the field's meet unseen.)
+	// ([Nov 30, build 177 at Little Langdale] it ran inside RoadPieceIn, before a ring's or junction's whole piece was added
+	// to the ride's: UV1 came out shorter than the vertices, and the game drops a short UV1 for the whole mesh, so the
+	// band's grass went back to the plain lawn's bright green. Now it runs on the finished piece, and fills UV1 to the end.)
+	std::unordered_map<long long, std::array<float, 3>> Colours;
+	static constexpr float VergeFrom[3] = {0.072f, 0.078f, 0.045f}, VergeTo[3] = {0.10f, 0.16f, 0.03f};
+	static constexpr double PlainGrass[3] = {0.10616, 0.16364, 0.03026};   // (lin(92, 112, 52): M_RideLandScan's plain grass)
+	const double VSpan[3] = {VergeTo[0] - VergeFrom[0], VergeTo[1] - VergeFrom[1], VergeTo[2] - VergeFrom[2]};
+	const double VSpan2 = VSpan[0] * VSpan[0] + VSpan[1] * VSpan[1] + VSpan[2] * VSpan[2];
+	const size_t VergeVerts = Out.Vertices();
+	for (size_t Vi = 0; Vi < VergeVerts && Out.Col.size() >= VergeVerts * 3; ++Vi)
+	{
+		const float* Vc = &Out.Col[Vi * 3];
+		const double Tv = ((Vc[0] - VergeFrom[0]) * VSpan[0] + (Vc[1] - VergeFrom[1]) * VSpan[1] + (Vc[2] - VergeFrom[2]) * VSpan[2]) / VSpan2;
+		if (Tv < -0.05 || Tv > 1.05) continue;
+		const double Ex = Vc[0] - (VergeFrom[0] + VSpan[0] * Tv), Ey = Vc[1] - (VergeFrom[1] + VSpan[1] * Tv), Ez = Vc[2] - (VergeFrom[2] + VSpan[2] * Tv);
+		if (Ex * Ex + Ey * Ey + Ez * Ez > 0.003 * 0.003) continue;
+		if (Out.Alpha.size() < VergeVerts) Out.Alpha.resize(VergeVerts, 1.0f);
+		if (Out.Uv1.size() < VergeVerts * 2) Out.Uv1.resize(VergeVerts * 2, 1e3f);
+		float CoverHere[3] = {0.0f, 0.0f, 0.0f};
+		LandColourDrawnAt(Out.OriginX + double(Out.Pos[Vi * 3]), Out.OriginZ + double(Out.Pos[Vi * 3 + 2]), CoverHere, &Colours);
+		Out.Uv1[Vi * 2] = float(std::clamp(double(CoverHere[0]) / PlainGrass[0], 0.05, 8.0));
+		Out.Uv1[Vi * 2 + 1] = float(std::clamp(double(CoverHere[2]) / PlainGrass[2], 0.05, 8.0));
+		Out.Alpha[Vi] = float(std::clamp(double(CoverHere[1]) / PlainGrass[1] * 0.25, 0.0, 1.0));
+	}
+	if (!Out.Uv1.empty()) Out.Uv1.resize(Out.Vertices() * 2, 1e3f);
+	if (!Out.Alpha.empty()) Out.Alpha.resize(Out.Vertices(), 1.0f);
 }
 
 void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, double KeepTo, double Ox, double Oz, RideMesh& Out) const
@@ -6026,35 +6065,6 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 	// [road edges, Nov 18] The country shoulders' turf, as the land draws its own ground: the land's colour
 	// there, its UVs the world's metres over 8.
 	std::unordered_map<long long, std::array<float, 3>> Colours;
-	// [road edges, Nov 30] (beenster on 176 near Fenstanton: "the fade through is far too visible, poorly matched on
-	// colour". The grass M_RideRoad draws over the road's worn edge was always the plain lawn's, a bright green
-	// strip between the grey tarmac and a field the land draws gold, straw or olive by its cover. Now each vertex of
-	// that band (its colour on the verge's key line, Verge to VergeGrass, the whole junctions' and rings' too)
-	// carries the land's own colour there, relative to plain grass's (as M_RideLandScan tints by it): red and blue
-	// in UV1, green over 4 in its alpha (which only the tarmac's puddles read). M_RideRoad grades the grass by it
-	// exactly as the land does, so the road's grass and the field's meet unseen.)
-	{
-		static constexpr float VergeFrom[3] = {0.072f, 0.078f, 0.045f}, VergeTo[3] = {0.10f, 0.16f, 0.03f};
-		static constexpr double PlainGrass[3] = {0.10616, 0.16364, 0.03026};   // (lin(92, 112, 52): M_RideLandScan's plain grass)
-		const double VSpan[3] = {VergeTo[0] - VergeFrom[0], VergeTo[1] - VergeFrom[1], VergeTo[2] - VergeFrom[2]};
-		const double VSpan2 = VSpan[0] * VSpan[0] + VSpan[1] * VSpan[1] + VSpan[2] * VSpan[2];
-		const size_t VergeVerts = Out.Vertices();
-		for (size_t Vi = 0; Vi < VergeVerts && Out.Col.size() >= VergeVerts * 3; ++Vi)
-		{
-			const float* Vc = &Out.Col[Vi * 3];
-			const double Tv = ((Vc[0] - VergeFrom[0]) * VSpan[0] + (Vc[1] - VergeFrom[1]) * VSpan[1] + (Vc[2] - VergeFrom[2]) * VSpan[2]) / VSpan2;
-			if (Tv < -0.05 || Tv > 1.05) continue;
-			const double Ex = Vc[0] - (VergeFrom[0] + VSpan[0] * Tv), Ey = Vc[1] - (VergeFrom[1] + VSpan[1] * Tv), Ez = Vc[2] - (VergeFrom[2] + VSpan[2] * Tv);
-			if (Ex * Ex + Ey * Ey + Ez * Ez > 0.003 * 0.003) continue;
-			if (Out.Alpha.size() < VergeVerts) Out.Alpha.resize(VergeVerts, 1.0f);
-			if (Out.Uv1.size() < VergeVerts * 2) Out.Uv1.resize(VergeVerts * 2, 1e3f);
-			float CoverHere[3] = {0.0f, 0.0f, 0.0f};
-			LandColourDrawnAt(Out.OriginX + double(Out.Pos[Vi * 3]), Out.OriginZ + double(Out.Pos[Vi * 3 + 2]), CoverHere, &Colours);
-			Out.Uv1[Vi * 2] = float(std::clamp(double(CoverHere[0]) / PlainGrass[0], 0.05, 8.0));
-			Out.Uv1[Vi * 2 + 1] = float(std::clamp(double(CoverHere[2]) / PlainGrass[2], 0.05, 8.0));
-			Out.Alpha[Vi] = float(std::clamp(double(CoverHere[1]) / PlainGrass[1] * 0.25, 0.0, 1.0));
-		}
-	}
 	if (TurfMesh->Vertices() > 0)
 	{
 		RideMesh& T = *TurfMesh;
