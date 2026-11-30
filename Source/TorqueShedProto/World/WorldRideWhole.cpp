@@ -15,6 +15,8 @@
 #include "WorldRideRoadX.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdlib>
 #include <unordered_set>
 #include <cmath>
 #include <cstdio>
@@ -156,12 +158,18 @@ void FillRim(const std::vector<P2>& Rim, int Levels, std::vector<P2>& Pt, std::v
 	// ([smooth junctions stage 5c] once more where the surface bends: each edge whose middle stands off the straight line
 	// between its ends by more than Tol halved (chosen by the edge, so two triangles sharing it agree), each triangle
 	// cut by its halved edges; at two levels a whole piece's facets were 2-3 cm out where its arms' roads bend, a knock)
-	if (Height != nullptr)
+	// ([stage 7] WHOLE_FILLADAPT: no even splitting (Levels 0 from the caller); the bend pass run up to FillPasses times,
+	// an edge halved where the surface bends off it or it is longer than FillEdge: York's pieces were 1,000 triangles
+	// each on average, 3 million of its road's 9 million, split as finely on a flat square as where it bends)
+	static const int FillPasses = std::getenv("WHOLE_FILLPASSES") ? std::atoi(std::getenv("WHOLE_FILLPASSES")) : 4;
+	static const double FillEdge = std::getenv("WHOLE_FILLEDGE") ? std::atof(std::getenv("WHOLE_FILLEDGE")) : 6.0;
+	const bool Adapt = Levels < 0;
+	std::vector<double> H;
+	for (int Pass = 0; Pass < (Adapt ? FillPasses : 1) && Height != nullptr; ++Pass)
 	{
 		std::unordered_map<long long, size_t> Split;
 		const auto Key = [](size_t A, size_t B) { return static_cast<long long>(std::min(A, B)) * 1000003LL + static_cast<long long>(std::max(A, B)); };
-		std::vector<double> H(Pt.size());
-		for (size_t I = 0; I < Pt.size(); ++I) H[I] = (*Height)(Pt[I]);
+		for (size_t I = H.size(); I < Pt.size(); ++I) H.push_back((*Height)(Pt[I]));
 		const auto Bent = [&](size_t A, size_t B)
 		{
 			const long long K = Key(A, B);
@@ -170,7 +178,7 @@ void FillRim(const std::vector<P2>& Rim, int Levels, std::vector<P2>& Pt, std::v
 			const P2 Mid = (Pt[A] + Pt[B]) * 0.5;
 			const double Hm = (*Height)(Mid);
 			size_t Got = size_t(-1);
-			if (std::fabs(Hm - 0.5 * (H[A] + H[B])) > Tol && Pt[A].DistanceTo(Pt[B]) > 0.3) { Pt.push_back(Mid); H.push_back(Hm); Got = Pt.size() - 1; }
+			if ((std::fabs(Hm - 0.5 * (H[A] + H[B])) > Tol && Pt[A].DistanceTo(Pt[B]) > 0.3) || (Adapt && Pt[A].DistanceTo(Pt[B]) > FillEdge)) { Pt.push_back(Mid); H.push_back(Hm); Got = Pt.size() - 1; }
 			Split[K] = Got;
 			return Got;
 		};
@@ -414,8 +422,19 @@ double RidePlan::WholeFillOf(const JunctionPlace& J, const std::vector<JunctionA
 	if (X1 - X0 > 400.0 || Z1 - Z0 > 400.0) return 1e9;
 	// (every map road whose line comes near, with its half width)
 	std::vector<std::pair<int, double>> Near;
-	for (size_t E = 0; E < G.Edges.size(); ++E)
+	// ([stage 7] from the 64 m squares the box touches (FillCells), not every road in the region: a quarter of York's plan)
+	std::vector<int> Cand;
+	for (long long Cx = (long long)std::floor((X0 - 60.0) / 64.0); Cx <= (long long)std::floor((X1 + 60.0) / 64.0); ++Cx)
+		for (long long Cz = (long long)std::floor((Z0 - 60.0) / 64.0); Cz <= (long long)std::floor((Z1 + 60.0) / 64.0); ++Cz)
+		{
+			const auto It = FillCells.find(Cx * 4000003LL + Cz);
+			if (It != FillCells.end()) Cand.insert(Cand.end(), It->second.begin(), It->second.end());
+		}
+	std::sort(Cand.begin(), Cand.end());
+	Cand.erase(std::unique(Cand.begin(), Cand.end()), Cand.end());
+	for (const int Ce : Cand)
 	{
+		const size_t E = size_t(Ce);
 		const std::vector<P2>& L = G.Edges[E].Line;
 		bool In = false;
 		for (const P2& P : L) In = In || (P.X > X0 - 60.0 && P.X < X1 + 60.0 && P.Z > Z0 - 60.0 && P.Z < Z1 + 60.0);
@@ -594,6 +613,21 @@ void RidePlan::PlanWholeJunctions(const std::vector<int>& Path)
 	// a circuit, paired or a loop, 7 bridge or tunnel near, 8 by the ride's road, 9 an arm twice, 10 an arm too short, 11 a road
 	// between two too short)
 	WholeWhy.assign(JunctionPlaces.size(), 0);
+	FillCells.clear();
+	for (size_t E = 0; E < G.Edges.size(); ++E)
+	{
+		const std::vector<P2>& L = G.Edges[E].Line;
+		for (size_t I = 0; I < L.size(); ++I)
+		{
+			const P2 A = L[I], B = I + 1 < L.size() ? L[I + 1] : L[I];
+			for (long long Cx = (long long)std::floor(std::fmin(A.X, B.X) / 64.0); Cx <= (long long)std::floor(std::fmax(A.X, B.X) / 64.0); ++Cx)
+				for (long long Cz = (long long)std::floor(std::fmin(A.Z, B.Z) / 64.0); Cz <= (long long)std::floor(std::fmax(A.Z, B.Z) / 64.0); ++Cz)
+				{
+					std::vector<int>& V = FillCells[Cx * 4000003LL + Cz];
+					if (V.empty() || V.back() != int(E)) V.push_back(int(E));
+				}
+		}
+	}
 	// ([stage 7] every junction's inside roads, by place: an arm followed on past plain points stops before another's,
 	// whose piece draws it; followed in, the clash turned the bigger down, a dual crossing beside a T 46 m off, Newcastle)
 	std::unordered_map<int, int> InsideOfPlace;
@@ -658,7 +692,7 @@ void RidePlan::PlanWholeJunctions(const std::vector<int>& Path)
 		if (J.Ring >= 0 && !MiniWhole) { Refuse(3); continue; }   // ([stage 7] a mini or compact ring's own roads inside its piece)
 		// ([stage 7] a cluster up to 20 m across too, a small triangle at a T or a crossroads of three or four points: just over
 		// JunctionMerge, turned down, their old pieces stepped 25-70 m2 each, Grassington, Ambleside)
-		static const double SpanMost = WhyOn("WHOLE_SPANMOST") ? std::atof(std::getenv("WHOLE_SPANMOST")) : 20.0;
+		static const double SpanMost = WhyOn("WHOLE_SPANMOST") ? std::atof(std::getenv("WHOLE_SPANMOST")) : 30.0;   // ([stage 7] was 20: UK w90 against w89)
 		if (J.Span > (Gap ? JunctionGap : Slip ? JunctionSlip : SpanOld ? JunctionMerge : SpanMost)) { if (WhyOn("WHOLE_WHY")) std::printf("span4 node %d kind %d span %.1f arms %zu pairs %d gap %d slip %d dual %d\n", J.Nodes.empty() ? -1 : J.Nodes[0], int(J.Kind), J.Span, J.Arms.size(), Pairs, int(Gap), int(Slip), int(J.Dual)); Refuse(4); continue; }
 		if (J.Arms.size() < 3 || J.Arms.size() > (DualCross || DualPair ? 8u : Gap || MiniWhole ? 6u : 5u)) { Refuse(5); continue; }
 		bool Fits = true;
@@ -723,6 +757,15 @@ void RidePlan::PlanWholeJunctions(const std::vector<int>& Path)
 				}
 				for (const JunctionArm& Other : Arms) Used = Used || Other.Edge == Next;
 				if (Used) { if (WhyOn("WHOLE_WHY")) std::printf("followstop %zu why used\n", Ji); break; }
+				// ([stage 7] nor on to a short last edge into the next junction, the arm already long: its mouth then wanted on that
+				// edge, a metre or two of room before the junction, and the fork turned down, Bath's 16 m arm and then 2 m.
+				// WHOLE_FOLLOWSHORTOLD: followed on)
+				static const bool FollowShortOld = WhyOn("WHOLE_FOLLOWSHORTOLD");
+				static const double FollowShortLeast = WhyOn("WHOLE_FOLLOWSHORT") ? std::atof(std::getenv("WHOLE_FOLLOWSHORT")) : 12.0;
+				{
+					const int Fx = G.OtherEnd(Next, Fn);
+					if (!FollowShortOld && G.Edges[size_t(Next)].Length < FollowShortLeast && Run + Ed.Length >= FollowShortLeast && size_t(Fx) < JunctionOfNode.size() && JunctionOfNode[size_t(Fx)] >= 0 && JunctionOfNode[size_t(Fx)] != int(Ji)) break;
+				}
 				Run += Ed.Length;
 				Extra.push_back(Arm.Edge);
 				Arm.Edge = Next;
@@ -760,7 +803,7 @@ void RidePlan::PlanWholeJunctions(const std::vector<int>& Path)
 		// turned down, the old pieces stepped worse, a fifth of the bad junctions turned down for room (code 10).
 		// WHOLE_SHORTOLD: as before)
 		static const bool ShortOld = WhyOn("WHOLE_SHORTOLD");
-		static const double ShortFrac = WhyOn("WHOLE_SHORTFRAC") ? std::atof(std::getenv("WHOLE_SHORTFRAC")) : 0.5;
+		static const double ShortFrac = WhyOn("WHOLE_SHORTFRAC") ? std::atof(std::getenv("WHOLE_SHORTFRAC")) : 0.3;   // ([stage 7] was 0.5: UK w89 against w87)
 		for (int Try = 0; Try < (CornerOld ? 1 : ShortOld ? 2 : 3); ++Try)
 		{
 		if (Try >= 1)
@@ -1049,6 +1092,27 @@ void RidePlan::PlanWholeJunctions(const std::vector<int>& Path)
 				const bool RingA = JunctionPlaces[size_t(KV.second.first)].Ring >= 0, RingB = JunctionPlaces[size_t(Other->second.first)].Ring >= 0;
 				if (!RingKeepOld && RingA != RingB) Mine = RingB;
 			}
+			// ([stage 7] the loser keeps its piece with a shorter mouth on this road where it can still keep half its cut and
+			// 3 m: forks and clusters a short road apart were turned down whole. WHOLE_SHRINKOLD: turned down, as before)
+			if (!BothDown && !WhyOn("WHOLE_SHRINKOLD"))
+			{
+				static const double ShrinkFrac = WhyOn("WHOLE_SHRINKFRAC") ? std::atof(std::getenv("WHOLE_SHRINKFRAC")) : 0.5;
+				auto* Lk = Mine ? &KV.second : &Other->second;
+				auto* Wk = Mine ? &Other->second : &KV.second;
+				const int Ex = Lk == &KV.second ? End : 1 - End;
+				const double Left = Long * 0.9 - Wk->second;
+				if (Left >= 3.0 && Left >= ShrinkFrac * Lk->second)
+				{
+					const int Jx = Lk->first;
+					bool Got = false;
+					for (size_t A = 0; A < JunctionPlaces[size_t(Jx)].Arms.size() && A < WholeOf[size_t(Jx)].Cut.size(); ++A)
+					{
+						const JunctionArm& Am = JunctionPlaces[size_t(Jx)].Arms[A];
+						if (Am.Edge + 1 == Which && (G.Edges[size_t(Am.Edge)].A == Am.Node ? 0 : 1) == Ex) { WholeOf[size_t(Jx)].Cut[A] = std::fmin(WholeOf[size_t(Jx)].Cut[A], Left); Got = true; }
+					}
+					if (Got) { Lk->second = Left; continue; }
+				}
+			}
 			const int Lose = BothDown || Mine ? KV.second.first : Other->second.first;
 			WholeOf[size_t(Lose)].Ok = false;
 			WholeWhy[size_t(Lose)] = 11;
@@ -1240,8 +1304,15 @@ double RidePlan::WholeGround(double X, double Z, double Out) const
 			if (Dq < Best) { Best = Dq; Near = Q; }
 		}
 		if (Best >= Bench + Blend) continue;
-		const double Y = Sh->HeightAt(Near);
+		double Y = Sh->HeightAt(Near);
 		if (std::isnan(Y)) continue;
+		// ([stage 7] and under the lowest of its tarmac round here too, a grid step each way: the land runs straight 4 m
+		// from a point on a splitter island to the next, and rose 10-15 cm through tarmac falling away from its nearest
+		// edge, Skipton's ring. WHOLE_BENCHLOWOLD: its nearest edge's height only)
+		static const bool BenchLowOld = WhyOn("WHOLE_BENCHLOWOLD");
+		if (!BenchLowOld && !LandOld)
+			for (const P2& Off : {P2(4.0, 0.0), P2(-4.0, 0.0), P2(0.0, 4.0), P2(0.0, -4.0), P2(2.0, 0.0), P2(-2.0, 0.0), P2(0.0, 2.0), P2(0.0, -2.0)})
+				if (Sh->Inside(At + Off)) { const double Yo = Sh->HeightAt(At + Off); if (!std::isnan(Yo)) Y = std::fmin(Y, Yo); }
 		const double Edge = Y - (Sink + (FlushSink - Sink) * std::clamp(Best / 0.6, 0.0, 1.0));
 		if (Best <= Bench) Out = std::fmin(Out, Edge);
 		else if (Edge < Out) Out = Edge + (Out - Edge) * WholeJunctionBits::Ease01((Best - Bench) / Blend);
@@ -1270,7 +1341,7 @@ bool RidePlan::WholeNear(int Which, const P2& At) const
 	// was left unsettled out to the long one's mouth, two one-way roads side by side into a roundabout overlapping at their own
 	// heights 10-40 cm apart under the island's hatching, 50-80 m2 of steps a ring, Newcastle, Scarborough, Swindon.
 	// WHOLE_NEAROLD: the piece's reach)
-	static const bool NearOld = WhyOn("WHOLE_NEAROLD");
+	static const bool NearOld = WhyOn("WHOLE_NEAROLD"), NearSpanOld = WhyOn("WHOLE_NEARSPANOLD");
 	for (int Ji : It->second)
 	{
 		const WholePlan& W = WholeOf[size_t(Ji)];
@@ -1280,7 +1351,15 @@ bool RidePlan::WholeNear(int Which, const P2& At) const
 			const JunctionPlace& J = JunctionPlaces[size_t(Ji)];
 			const double Most = *std::max_element(W.Cut.begin(), W.Cut.end());
 			for (size_t A = 0; A < J.Arms.size() && A < W.Cut.size(); ++A)
-				if (J.Arms[A].Edge + 1 == Which) { Reach = W.Reach - (Most - W.Cut[A]); break; }
+				if (J.Arms[A].Edge + 1 == Which)
+				{
+					Reach = W.Reach - (Most - W.Cut[A]);
+					// ([stage 7] and out from its own node, not the junction's span: a dual's two halves through a wide
+					// junction were left unsettled 20-30 m out, overlapping at their own heights 10-15 cm apart,
+					// Scarborough. WHOLE_NEARSPANOLD: as before)
+					if (!NearSpanOld) Reach = std::fmin(Reach, W.Cut[A] + Area.Roads.Nodes[size_t(J.Arms[A].Node)].DistanceTo(J.At) + 2.0);
+					break;
+				}
 		}
 		if (At.DistanceTo(JunctionPlaces[size_t(Ji)].At) < Reach) return true;
 	}
@@ -1418,6 +1497,23 @@ bool RidePlan::CutRow(const std::vector<RoadPoint>& Pts, double Along, RoadPoint
 }
 
 void RidePlan::WholePiece(int Ji, RideMesh& Out, WholeShape* Shape) const
+{
+	// (WHOLE_TRICOUNT: the triangles whole pieces and rings add, printed at exit; a developer's count for the fps budget)
+	static std::atomic<size_t> TriWhole{0}, TriRing{0}, CallsWhole{0}, CallsRing{0};
+	static const bool TriCount = WhyOn("WHOLE_TRICOUNT") && std::atexit([] { std::printf("whole tris %zu in %zu pieces, ring tris %zu in %zu\n", TriWhole.load(), CallsWhole.load(), TriRing.load(), CallsRing.load()); }) == 0;
+	if (TriCount && Shape == nullptr)
+	{
+		const size_t Before = Out.Idx.size();
+		const bool Ring = Ji >= 0 && size_t(Ji) < JunctionPlaces.size() && JunctionPlaces[size_t(Ji)].Made;
+		const_cast<const RidePlan*>(this)->WholePieceIn(Ji, Out, Shape);
+		(Ring ? TriRing : TriWhole) += (Out.Idx.size() - Before) / 3;
+		++(Ring ? CallsRing : CallsWhole);
+		return;
+	}
+	WholePieceIn(Ji, Out, Shape);
+}
+
+void RidePlan::WholePieceIn(int Ji, RideMesh& Out, WholeShape* Shape) const
 {
 	using namespace WholeJunctionBits;
 	if (Ji < 0 || size_t(Ji) >= JunctionPlaces.size() || !WholeOf[size_t(Ji)].Ok) return;
@@ -1858,7 +1954,13 @@ void RidePlan::WholePiece(int Ji, RideMesh& Out, WholeShape* Shape) const
 	// ([5c] one on the ride's road split once more: its crown and banking under the arms' blend read as 2-3 cm facets)
 	const bool OnRideRoad = std::any_of(W.ArmSign.begin(), W.ArmSign.end(), [](int S) { return S != 0; });
 	const std::function<double(const P2&)> SurfaceAt = [&Surface](const P2& At) { return Surface(At); };
-	FillRim(Rim, OnRideRoad ? 3 : 2, Pt, Ears, WhyOn("WHOLE_NOBEND") ? nullptr : &SurfaceAt, 0.005);
+	// ([stage 7] split evenly once less, 1 level (2 on the ride's road), the bend pass after as before: York's pieces were
+	// 1,000 triangles each on average, 3 million of its road's 9; half that, and fewer spikes on 10 places, 3,059 to 1,648.
+	// WHOLE_FILLLV / WHOLE_FILLLVRIDE: other levels, 2 and 3 as before)
+	static const int FillLv = WhyOn("WHOLE_FILLLV") ? std::atoi(std::getenv("WHOLE_FILLLV")) : 1, FillLvRide = WhyOn("WHOLE_FILLLVRIDE") ? std::atoi(std::getenv("WHOLE_FILLLVRIDE")) : 2;
+	static const double FillTol = WhyOn("WHOLE_FILLTOL") ? std::atof(std::getenv("WHOLE_FILLTOL")) : 0.005;
+	static const bool FillAdapt = WhyOn("WHOLE_FILLADAPT");   // (tried: the bend pass alone made slivers, spikes doubled)
+	FillRim(Rim, FillAdapt ? -1 : OnRideRoad ? FillLvRide : FillLv, Pt, Ears, WhyOn("WHOLE_NOBEND") ? nullptr : &SurfaceAt, FillTol);
 	if (WhyOn("WHOLE_TRIS")) std::printf("wholetris %zu\n", Ears.size());
 	std::vector<uint32_t> Vtx(Pt.size());
 	for (size_t I = 0; I < Pt.size(); ++I) Vtx[I] = Vertex(Pt[I], Surface(Pt[I]), Top, SlopeAt(Pt[I]));
@@ -1915,6 +2017,10 @@ void RidePlan::WholePiece(int Ji, RideMesh& Out, WholeShape* Shape) const
 	// (round each corner, a shoulder out from the tarmac's edge down into the ground, as a road's: ShoulderFlat nearly
 	// level, then down to just under the land as drawn by Shoulder)
 	std::unordered_map<long long, double> LandCache;
+	static const bool BandForeignOld = WhyOn("WHOLE_BANDFOREIGNOLD"), BandRimOld = WhyOn("WHOLE_BANDRIMOLD");
+	NearOpts BandRoads;
+	BandRoads.NoDecks = true;
+	BandRoads.NoBores = true;
 	for (size_t I = 0; I < R; ++I)
 	{
 		const size_t Jn = (I + 1) % R;
@@ -1953,8 +2059,27 @@ void RidePlan::WholePiece(int Ji, RideMesh& Out, WholeShape* Shape) const
 					if (Ahead > -0.5 && Ahead < Shoulder + 4.0 && Side < M.P.Half + 0.3) Y = std::fmin(Y, M.P.Height + M.Rise * Ahead - 0.03 * Side - 0.03);
 				}
 			}
+			// ([stage 7] or over another road's tarmac beside the piece (a dual's other half, a road crossing near it): under
+			// it, the band 1-3 cm over it, 3-10 m2 of grass a junction, Newcastle, Beeston; and its edge on the rim too, where
+			// such a road crosses it. WHOLE_BANDFOREIGNOLD: as before; WHOLE_BANDRIMOLD: out from the rim only)
+			if (!BandForeignOld && (From > 0.0 || !BandRimOld))
+			{
+				NearHit Hit;
+				if (NearestOf(Q.X, Q.Z, BandRoads, Hit) && Hit.Dist < Hit.Half + 0.3)
+				{
+					const double Theirs = Hit.Which == 0 ? Hit.Height + Hit.Cross : JoinedHeight(Hit.Which, Q, Hit.Height + Hit.Cross);
+					if (std::fabs(Theirs - Y) < 1.5) Y = std::fmin(Y, Theirs - 0.03);
+				}
+			}
 			return Vertex(Q, Y, MeetGrass, P2(0.0, 0.0));
 		};
+		if (!BandForeignOld)
+		{
+			// (none at all where its flat lies on another road's tarmac: lowered at its corners only, its middle still stood over it)
+			const P2 Mq = (Rim[I] + Oi * (ShoulderFlat * 0.5) + Rim[Jn] + Oj * (ShoulderFlat * 0.5)) * 0.5;
+			NearHit Hit;
+			if (std::isnan(TarIn(Mq)) && NearestOf(Mq.X, Mq.Z, BandRoads, Hit) && Hit.Dist < Hit.Half - 0.1 && std::fabs(Hit.Height - (Hi + Hj) * 0.5) < 1.5) continue;
+		}
 		const uint32_t A1 = Band(Rim[I], Oi, Hi, 0.0, -0.002), B1 = Band(Rim[Jn], Oj, Hj, 0.0, -0.002);
 		const uint32_t A2 = Band(Rim[I], Oi, Hi, ShoulderFlat, -ShoulderDip), B2 = Band(Rim[Jn], Oj, Hj, ShoulderFlat, -ShoulderDip);
 		const uint32_t A3 = Band(Rim[I], Oi, Hi, Shoulder, -1.0), B3 = Band(Rim[Jn], Oj, Hj, Shoulder, -1.0);
@@ -2437,8 +2562,9 @@ void RidePlan::PlanWholeRing(size_t Ji, const std::vector<char>& OnRide)
 		if (W.Cut[A] > Most && !ShortDivideOld && Gone[A] <= 0.0 && Most >= 0.4 && std::find(Rr.Nodes.begin(), Rr.Nodes.end(), J.Arms[A].Node) == Rr.Nodes.end()) W.Cut[A] = Most;
 		// ([smooth junctions stage 7] still too long by a little (Milton Keynes' short links between its rings): its mouth just
 		// past the ring's edge, 30 cm, and a metre less room for the junction at its far end. WHOLE_RINGCUTOLD: as before)
-		if (W.Cut[A] > Most && !RingCutOld && Gone[A] + 0.3 <= std::fmax(0.5 * Long, Long - 5.0)) W.Cut[A] = std::fmax(Gone[A] + 0.3, std::fmin(W.Cut[A], std::fmax(0.5 * Long, Long - 5.0)));
-		if (W.Cut[A] > std::fmax(0.5 * Long, Long - 5.0) || (RingCutOld && W.Cut[A] > Most)) { WholeWhy[Ji] = static_cast<unsigned char>(27); if (WhyOn("WHOLE_RING_WHY")) std::printf("ring %d no: 7 cut %.1f long %.1f gone %.1f at %.0f %.0f\n", J.Ring, W.Cut[A], Long, Gone[A], J.At.X, J.At.Z); return; }
+		static const double RingFar = WhyOn("WHOLE_RINGFAR") ? std::atof(std::getenv("WHOLE_RINGFAR")) : 5.0;
+		if (W.Cut[A] > Most && !RingCutOld && Gone[A] + 0.3 <= std::fmax(0.5 * Long, Long - RingFar)) W.Cut[A] = std::fmax(Gone[A] + 0.3, std::fmin(W.Cut[A], std::fmax(0.5 * Long, Long - RingFar)));
+		if (W.Cut[A] > std::fmax(0.5 * Long, Long - RingFar) || (RingCutOld && W.Cut[A] > Most)) { WholeWhy[Ji] = static_cast<unsigned char>(27); if (WhyOn("WHOLE_RING_WHY")) std::printf("ring %d no: 7 cut %.1f long %.1f gone %.1f at %.0f %.0f\n", J.Ring, W.Cut[A], Long, Gone[A], J.At.X, J.At.Z); return; }
 	}
 	// ([smooth junctions 4b] the ride's road's mouths the same way past its corners; not drawn between them)
 	for (size_t R = 0; R < RideEdge.size(); ++R)

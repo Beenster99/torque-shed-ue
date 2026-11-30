@@ -684,7 +684,7 @@ public:
 	void JoinSegs(int Which, double X0, double Z0, double X1, double Z1, JoinSet& Out) const;
 	// (false if no road's edge is within JoinLean, else NearestOf's best: MainOnly the ride's road alone)
 	bool NearestIn(const JoinSet& Set, const P2& At, bool MainOnly, JoinHit& Hit, int Settles = -1) const;
-	double JoinedHeightFrom(const JoinSet& Set, int Which, const P2& At, double Y, int Firm = -1, double FirmBy = 0.0) const;
+	double JoinedHeightFrom(const JoinSet& Set, int Which, const P2& At, double Y, int Firm = -1, double FirmBy = 0.0, const P2* RowAt = nullptr) const;
 	// [smooth junctions stage 5c] (the road whose tarmac a point of road Which lies on, -1 none; a road whose middle lies
 	// on Firm's tarmac settles its edge onto it level out to JoinFirm beyond Firm's edge)
 	int JoinedOn(const JoinSet& Set, int Which, const P2& At, const P2& Left, double& By) const;
@@ -1131,6 +1131,11 @@ public:
 	bool NearWater(double X, double Z, double& Dist, double& Surface, double& Half, double& Depth, int* Kind = nullptr, bool* Beside = nullptr) const;   // (Beside: alongside it, not past either end)
 	// A lake's (or reservoir's) water level at (X, Z) if it is in one's outline, else NaN.
 	double StillLevel(double X, double Z) const;
+	// [Ladybower, build 176] Whether a building stands out in a lake's or reservoir's water: its middle and three
+	// of its four corners in the outline (one the map has there, a drowned village's ruins, a boathouse's outline
+	// drawn over the water, is not drawn; one on the shore, half over it, still is).
+	bool Drowned(const Building& B) const;
+	bool InStillWater(double X, double Z) const;   // (in a lake's or reservoir's outline)
 	// ([real water, Nov 25] the buildings by a river or canal, by every WaterCell square: no channel is cut
 	// under one, so a mill or a house the map puts over a river's outline stands on its own ground)
 	std::unordered_map<long long, std::vector<Building>> WaterHouses;
@@ -1275,7 +1280,8 @@ public:
 		int Outlined = 0;   // [towns stage 3] boxes cut from true outlines
 		int KitChurches = 0;   // [churches stage 3] places of worship built from the church kit
 		int FarmKit = 0;   // [everyday kits stage 4] farm buildings built from the farm kit
-		int HouseKit = 0;   // [house kit] detached houses built from the house kit
+		int HouseKit = 0;
+	int Drowned = 0;   // [Ladybower] (out in a lake's or reservoir's water: not drawn)   // [house kit] detached houses built from the house kit
 		int VillageKit = 0;   // [everyday kits stage 6] schools built from the village kit
 		int Hipped = 0, LeanTo = 0;   // [towns stage 3.4] houses' roofs
 		int HousesByRoad = 0, LongSideToRoad = 0;   // houses within 25 m of a road; those with a long side towards it
@@ -2054,6 +2060,7 @@ public:
 	std::unordered_map<int, int> WholeInside;   // a road wholly inside a whole junction (not drawn) -> the junction
 	std::unordered_map<int, std::vector<int>> WholeArmsOf;   // a road -> the whole junctions it is an arm of
 	void PlanWholeJunctions(const std::vector<int>& Path);   // (Path: the ride's road's edges, as LaySides has them)
+	std::unordered_map<long long, std::vector<int>> FillCells;   // [smooth junctions stage 7] map edges by 64 m square, for WholeFillOf
 	double WholeFillOf(const JunctionPlace& J, const std::vector<JunctionArm>& Arms, const std::vector<double>& Half, const WholePlan& W, const std::vector<int>* Own = nullptr, double* Intrude = nullptr) const;   // [stage 7] tarmac a planned piece lays over 4 m off every road (m2)
 	bool WholeRimOf(const JunctionPlace& J, const std::vector<JunctionArm>& Arms, const std::vector<double>& Half, const WholePlan& W, std::vector<P2>& Rim) const;   // [stage 7] a planned piece's rim, roughly
 	double WholeCut(int Which, int End) const;   // how far in from that end a road stops for its whole junction, 0 none
@@ -2093,6 +2100,7 @@ public:
 	static constexpr double WholeShapeCell = 0.5;
 	std::unordered_map<long long, std::vector<int>> WholeCells;   // whole junctions by 64 m cell of the ground they may lie on
 	void WholePiece(int Junction, RideMesh& Out, WholeShape* Shape = nullptr) const;
+	void WholePieceIn(int Ji, RideMesh& Out, WholeShape* Shape = nullptr) const;
 	// [smooth junctions stage 4] A roundabout drawn as a circle built whole: one place (Made) whose inside is the ring's own
 	// edges (laid for their heights, not drawn) and whose arms are the roads onto it, cut WholeRingCut back; drawn as one
 	// band round the ring by bearing and a flared mouth to each arm, its surface the ring's own heights smoothed round,

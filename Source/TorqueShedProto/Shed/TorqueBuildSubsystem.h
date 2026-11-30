@@ -850,6 +850,10 @@ private:
 	FString NewOrderedBike(int32 Peer, int32 Bay, const FString& Order);
 	// A loaded shed's Speed Twins become project bikes and its loose Speed Twin parts go. How many.
 	int32 DropSpeedTwins();
+	// [V3 bikes] Base, or "Base 2"... when another bay's bike goes by it; and the bought bikes still named by their
+	// class renamed by their model (on load). Returns how many were renamed.
+	FString FreeBikeName(int32 Bay, const FString& Base) const;
+	int32 NameBoughtBikes();
 	int32 DropRetiredParts();   // [tft] the ECUs and the old sat nav units
 	// [bare frame] Why a V2 bike's part won't go in Slot on the bay's bike, or on the loose engine Engine (empty: it fits).
 	FString V2FitReason(int32 Bay, int32 Engine, FName Slot, FName Part) const;

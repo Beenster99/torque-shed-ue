@@ -2040,6 +2040,9 @@ STREET_KIT_KINDS = ("street_lamp", "power_pole", "armco", "tyre_wall", "pit_wall
 # ([circuits] the race circuits' trackside kit, Tools/blender_circuit_kit.py, the same material)
 # ([cafes] the roadside cafes and their outside tables, Tools/blender_cafe_kit.py, the same material)
 STREET_KIT_KINDS = STREET_KIT_KINDS + ("cafe_building", "cafe_chair", "cafe_table", "cafe_picnic", "cafe_parasol", "cafe_aboard")
+# ([AI traffic stage 6] the AI bikers' bikes and wheels, Tools/blender_ai_bikers.py: the same material; their riders'
+# pieces are in Data/RideUK/Facade, M_RideFacade's, dressed per instance)
+STREET_KIT_KINDS = STREET_KIT_KINDS + ("ai_bike", "ai_wheel")
 
 
 def street_kit_texture(L, file_name, asset, compression, nearest=False):
@@ -2319,11 +2322,28 @@ def prop_kit(L):
     if os.path.isdir(facade_folder) and any(f.endswith(".glb") for f in os.listdir(facade_folder)):
         facade = L.import_glbs(facade_folder, FACADE_DEST)
         sme = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
-        for mesh in facade.values():
+        for name, mesh in facade.items():
             try:
                 sme.remove_collisions(mesh)
             except Exception:
                 pass
+            # ([AI traffic stage 6] the AI bikers' riders: their hand-made distance versions, _LOD1 and _LOD2, as the
+            # street kit's above, from their row's hand_lods)
+            kind = name[len("SM_Prop_"):].rsplit("_", 1)[0] if name.startswith("SM_Prop_") else ""
+            hand = spec["kinds"].get(kind, {}).get("hand_lods")
+            if hand and not name.endswith(("_LOD1", "_LOD2")) and (name + "_LOD1") in facade:
+                try:
+                    if sme.get_lod_count(mesh) > 1:
+                        sme.remove_lods(mesh)
+                    sme.set_lod_from_static_mesh(mesh, 1, facade[name + "_LOD1"], 0, True)
+                    screens = [1.0, float(hand[0])]
+                    if len(hand) > 1 and (name + "_LOD2") in facade:
+                        sme.set_lod_from_static_mesh(mesh, 2, facade[name + "_LOD2"], 0, True)
+                        screens.append(float(hand[1]))
+                    sme.set_lod_screen_sizes(mesh, screens)
+                    log("facade: %s: hand-made LODs" % name)
+                except Exception as e:
+                    unreal.log_warning("[Torque] facade: hand-made LODs of %s not set (%s)" % (name, e))
             unreal.EditorAssetLibrary.save_loaded_asset(mesh)
     # Others' (Fab), by the kit's words.
     meshes = []
@@ -2421,8 +2441,9 @@ def prop_kit(L):
             for n in names:
                 add(n, walls[n], False, row, wall_tints[size_of(n) // WALL_VARIANTS])
             continue
-        if float(row.get("height", 1.0)) <= 0.0:
-            # (the facade kit's: in order of size, the game's Variant)
+        if float(row.get("height", 1.0)) <= 0.0 and any(n.startswith("SM_Prop_%s_" % kind) for n in facade):
+            # (the facade kit's: in order of size, the game's Variant. [Nov 28] Only a kind the facade kit has:
+            # another kind of height 0, drawn as modelled (the house bikes), is one of ours, below.)
             for name, mesh in sorted(facade.items(), key=lambda kv: size_of(kv[0])):
                 if name.startswith("SM_Prop_%s_" % kind) and size_of(name) >= 0 and name[len("SM_Prop_%s_" % kind):].isdigit():
                     add(name, mesh, False, row, facade_paint)
@@ -2433,7 +2454,7 @@ def prop_kit(L):
                     add("SM_Prop_%s_fab%d" % (kind, n), m, True, row)
         else:
             for name, mesh in sorted(ours.items()):
-                if name.startswith("SM_Prop_%s_" % kind) and not name.endswith("_LOD1"):
+                if name.startswith("SM_Prop_%s_" % kind) and not name.endswith(("_LOD1", "_LOD2")):
                     add(name, mesh, False, row, kit_paint if kind in STREET_KIT_KINDS else None)
     cars_note = ""
     for kind, row in spec["kinds"].items():
@@ -2474,6 +2495,9 @@ def build():
     log(animal_kit(L))
     log(bird_kit(L))   # [birds]
     log(prop_kit(L))
+    # [traffic, AI traffic plan stage 5] The traffic's vans, lorries, buses, coaches and tractors (Tools/ue_traffic_kit.py).
+    import ue_traffic_kit
+    log(ue_traffic_kit.traffic_kit(L))
     L.save_fresh_level(MAP, before)
     log("built %s and %s/M_RideLand, M_RideRoad%s" % (MAP, MAT_DIR, "".join(", " + m for m in scanned)))
 

@@ -123,6 +123,17 @@ std::string Id(FName Name) { return Std(Name.ToString().ToLower()); }
 // Fitting's layout solver (Fit/BikeLayout: BikeRig in the Godot game), shared with the drawing.
 const TorqueFit::BikeLayout* FitLayout() { return TorqueShedCatalogue::Layout(); }
 
+// [V3 bikes] A bought bike's model name ("Ducati Multistrada V4 S": its frame's "name", the frame's "v2" marked
+// "bought"), "" for any other bike.
+FString BoughtModelName(const TorqueFit::BikeLayout& Lay, const TorqueFit::PartsMap& Parts)
+{
+	const TorqueFit::Json* V2 = Lay.V2Of(Parts);
+	if (!V2 || !V2->Flag("bought")) return FString();
+	const auto FrameIt = Parts.find("frame");
+	const TorqueFit::Json* FramePart = FrameIt == Parts.end() ? nullptr : Lay.Part(FrameIt->second);
+	return FramePart ? Ue(FramePart->Str("name")).TrimStartAndEnd() : FString();
+}
+
 // The slots Torque Shed asks the layout about when a part goes on (shed_state install).
 bool IsFitSlot(FName Slot)
 {
@@ -680,6 +691,7 @@ void UTorqueBuildSubsystem::Load()
 		for (int32 I = 0; I < Bays; ++I) RebuildBuild(I);
 		MarkSave();
 	}
+	if (NameBoughtBikes() > 0) MarkSave();   // [V3 bikes]
 	int32 Count = 0;
 	for (const FTorqueShedBike& B : Bikes) Count += B.bExists ? 1 : 0;
 	UE_LOG(LogTemp, Log, TEXT("Torque: shed loaded from %s: %d bikes, %d parts"), *SaveSlot, Count, Items.Num());
@@ -1445,19 +1457,64 @@ FString UTorqueBuildSubsystem::NewOrderedBike(int32 Peer, int32 Bay, const FStri
 	FLinearColor Tint;
 	OrdererOf(Peer, By, Tint);
 	const std::string Style = Lay->DetectStyle(O.Parts);
+	// [V3 bikes] (beenster, Nov 30: "For the new v3 bikes please automatically name them as <player name> <model name>,
+	// for other bikes keep the same naming by bike class") A bought bike goes by its model ("Simon's Ducati Multistrada
+	// V4 S"); every other bike by its class ("Simon's cafe racer").
+	const FString Model = TBI::BoughtModelName(*Lay, O.Parts);
 	const FString Base = FString::Printf(TEXT("%s's %s"), By.IsEmpty() || By == TEXT("the workshop") ? TEXT("The garage") : *By,
-		Style.empty() ? TEXT("bike") : *TBI::Ue(TorqueFit::Shop::StyleNoun(*Lay, Style)));
+		!Model.IsEmpty() ? *Model : Style.empty() ? TEXT("bike") : *TBI::Ue(TorqueFit::Shop::StyleNoun(*Lay, Style)));
+	B.Name = FreeBikeName(Bay, Base);
+	UE_LOG(LogTemp, Log, TEXT("Torque: %s, a new %s from the configurator, in bay %d"), *B.Name, *TBI::Ue(O.Style), Bay + 1);
+	return FString();
+}
+
+FString UTorqueBuildSubsystem::FreeBikeName(int32 Bay, const FString& Base) const
+{
+	// Base, or "Base 2", "Base 3"... when another bay's bike goes by it already.
 	FString Name = Base;
 	for (int32 N = 2;; ++N)
 	{
 		bool bTaken = false;
 		for (int32 I = 0; I < Bikes.Num(); ++I) bTaken = bTaken || (I != Bay && Bikes[I].bExists && Bikes[I].Name == Name);
-		if (!bTaken) break;
+		if (!bTaken) return Name;
 		Name = FString::Printf(TEXT("%s %d"), *Base, N);
 	}
-	B.Name = Name;
-	UE_LOG(LogTemp, Log, TEXT("Torque: %s, a new %s from the configurator, in bay %d"), *B.Name, *TBI::Ue(O.Style), Bay + 1);
-	return FString();
+}
+
+int32 UTorqueBuildSubsystem::NameBoughtBikes()
+{
+	// [V3 bikes] A bought bike already in the shed that still has the name it came with, by its class ("Simon's
+	// adventure bike 2"), goes by its model instead ("Simon's Ducati Multistrada V4 S"). A name someone gave it stays.
+	const TorqueFit::BikeLayout* Lay = TBI::FitLayout();
+	if (!Lay) return 0;
+	TArray<FString> Nouns = {FString(TEXT("bike"))};
+	for (const std::string& St : Lay->Styles()) Nouns.AddUnique(TBI::Ue(TorqueFit::Shop::StyleNoun(*Lay, St)));
+	int32 Renamed = 0;
+	for (int32 Bay = 0; Bay < Bikes.Num(); ++Bay)
+	{
+		if (!Bikes[Bay].bExists) continue;
+		TMap<FString, FString> Parts;
+		if (!LayoutParts(Bay, Parts)) continue;
+		TorqueFit::PartsMap Map;
+		for (const TPair<FString, FString>& KV : Parts) Map[TBI::Std(KV.Key)] = TBI::Std(KV.Value);
+		const FString Model = TBI::BoughtModelName(*Lay, Map);
+		if (Model.IsEmpty()) continue;
+		// The name without a " 2" on the end, then "<who>'s <a class>".
+		FString Plain = Bikes[Bay].Name;
+		int32 Space = INDEX_NONE;
+		if (Plain.FindLastChar(TEXT(' '), Space) && Space + 1 < Plain.Len() && Plain.Mid(Space + 1).IsNumeric()) Plain = Plain.Left(Space);
+		FString Who;
+		for (const FString& Noun : Nouns)
+			if (Plain.EndsWith(TEXT("'s ") + Noun, ESearchCase::CaseSensitive) && Plain.Len() > Noun.Len() + 3)
+				Who = Plain.LeftChop(Noun.Len() + 3);
+		if (Who.IsEmpty()) continue;
+		const FString Name = FreeBikeName(Bay, FString::Printf(TEXT("%s's %s"), *Who, *Model));
+		if (Name == Bikes[Bay].Name) continue;
+		UE_LOG(LogTemp, Log, TEXT("Torque: bay %d's bought bike, %s, now goes by its model: %s"), Bay + 1, *Bikes[Bay].Name, *Name);
+		Bikes[Bay].Name = Name;
+		++Renamed;
+	}
+	return Renamed;
 }
 
 int32 UTorqueBuildSubsystem::DropSpeedTwins()

@@ -3279,11 +3279,13 @@ int RidePlan::JoinedOn(const JoinSet& Set, int Which, const P2& At, const P2& Le
 	return -1;
 }
 
-double RidePlan::JoinedHeightFrom(const JoinSet& Set, int Which, const P2& At, double Y, int Firm, double FirmBy) const
+double RidePlan::JoinedHeightFrom(const JoinSet& Set, int Which, const P2& At, double Y, int Firm, double FirmBy, const P2* RowAt) const
 {
 	// (as JoinedHeight: the ride's road first, then whichever other road is nearest)
 	if (Which <= 0) return Y;
-	if (WholeNear(Which, At)) return Y;   // [smooth junctions stage 3]
+	// ([stage 7] near a whole junction as its row is, every point across it alike: a row cut across by WholeNear's reach
+	// settled on one side and not the other, a 10 cm sliver, Milton Keynes)
+	if (WholeNear(Which, RowAt != nullptr ? *RowAt : At)) return Y;   // [smooth junctions stage 3]
 	if (!Set.Holds(At)) return JoinedHeight(Which, At, Y);
 	for (int Pass = 0; Pass < 2; ++Pass)
 	{
@@ -3590,7 +3592,12 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			FirmAt = R.At;
 			FirmOn = JoinedOn(Joins, Which, R.At, R.Left, FirmBy);
 		}
-		return JoinedHeightFrom(Joins, Which, At, Y, WholeJunctions ? FirmOn : -1, FirmBy);
+#if defined(_MSC_VER)
+		static const bool RowNearOld = false;
+#else
+		static const bool RowNearOld = std::getenv("WHOLE_NEARSPANOLD") != nullptr;
+#endif
+		return JoinedHeightFrom(Joins, Which, At, Y, WholeJunctions ? FirmOn : -1, FirmBy, RowNearOld ? nullptr : &R.At);
 	};
 	// [places stage 2] The pull-offs made for places near this bit of road (drawn at its end; no grass
 	// shoulder where one runs along it).
@@ -4910,8 +4917,41 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			const float* Edge = TownEdge ? Verge : VergeGrass;
 			const bool Street = StreetRow[K] != 0 && StreetRow[K + 1] != 0 && !A.Deck && !B.Deck;
 			// [roundabouts round 3] (the narrow gaps by a ring filled with tarmac, a hair under both roads)
-			if (Fill[0][0] > 0.0) Strip(A, B, A.Half + Fill[0][0], A.Half - 0.05, B.Half + Fill[0][1], B.Half - 0.05, -0.004, -0.004, Tarmac);
-			if (Fill[1][0] > 0.0) Strip(A, B, -A.Half + 0.05, -A.Half - Fill[1][0], -B.Half + 0.05, -B.Half - Fill[1][1], -0.004, -0.004, Tarmac);
+			// ([smooth junctions stage 7] its far edge on the other road's surface there, not out along this road's own
+			// tilt: both roads fill the gap, and on a side slope their two fills crossed 10-50 cm apart under a
+			// splitter's hatching, 50-80 m2 of steps a ring, Newcastle, Scarborough, Skipton. WHOLE_GAPFILLOLD: as before)
+			#if defined(_MSC_VER)
+			static const bool GapFillOld = false;
+#else
+			static const bool GapFillOld = std::getenv("WHOLE_GAPFILLOLD") != nullptr;
+#endif
+			const auto FillLift = [&](const Row& R, double Off)
+			{
+				if (GapFillOld) return -0.004;
+				const P2 At = R.At + R.Left * Off;
+				NearOpts Oth;
+				Oth.NotRoad = Which;
+				Oth.NoDecks = true;
+				Oth.NoBores = true;
+				NearHit Hit;
+				if (!NearestOf(At.X, At.Z, Oth, Hit) || Hit.Dist > Hit.Half + 0.5) return -0.004;
+				const double Theirs = Hit.Which == 0 ? Hit.Height + Hit.Cross : JoinedHeight(Hit.Which, At, Hit.Height + Hit.Cross);
+				const double Own = Settle(R, At, R.Height + RoadLine::CrossHeight(Off, R.Half, R.Bank));
+				const double D = Theirs - Own;
+				return std::fabs(D) < 1.0 ? D - 0.012 : -0.004;
+			};
+			for (int Sd = 0; Sd < 2; ++Sd)
+			{
+				if (Fill[Sd][0] <= 0.0) continue;
+				const double Sg = Sd == 0 ? 1.0 : -1.0;
+				const double Oa = Sg * (A.Half + Fill[Sd][0]), Ob = Sg * (B.Half + Fill[Sd][1]), Ia = Sg * (A.Half - 0.05), Ib = Sg * (B.Half - 0.05);
+				RideMesh& M = *Into;
+				const uint32_t V = uint32_t(M.Vertices());
+				// (left to right, as Strip: the greater offset first)
+				if (Sd == 0) { Put(A, Oa, FillLift(A, Oa), Tarmac); Put(A, Ia, -0.004, Tarmac); Put(B, Ob, FillLift(B, Ob), Tarmac); Put(B, Ib, -0.004, Tarmac); }
+				else { Put(A, Ia, -0.004, Tarmac); Put(A, Oa, FillLift(A, Oa), Tarmac); Put(B, Ib, -0.004, Tarmac); Put(B, Ob, FillLift(B, Ob), Tarmac); }
+				M.Idx.insert(M.Idx.end(), {V, V + 1, V + 2, V + 1, V + 3, V + 2});
+			}
 			// [roundabouts 156] (a painted splitter island over that gap: drawn below, once the whole road's are known)
 			for (int Sd = 0; Sd < 2; ++Sd)
 				if (Splitter[Sd] && Fill[Sd][0] > 0.0) Splits.push_back({K, Sd, A, B, Fill[Sd][0], Fill[Sd][1]});
@@ -4977,6 +5017,19 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 						const double F = std::floor(At * 0.8), T = At * 0.8 - F, E = T * T * (3.0 - 2.0 * T);
 						return RideSceneBits::Chance(double(Which * 2 + Sd), F, Salt) * (1.0 - E) + RideSceneBits::Chance(double(Which * 2 + Sd), F + 1.0, Salt) * E;
 					};
+#if defined(_MSC_VER)
+					static const bool EdgeSettleOld = false;
+#else
+					static const bool EdgeSettleOld = std::getenv("WHOLE_EDGESETTLEOLD") != nullptr;
+#endif
+					// (only where this bit's edge settles onto another road at either end: elsewhere nothing to take)
+					bool EdgeSettles = false;
+					if (!EdgeSettleOld && Which > 0)
+						for (const Row* Q : {&A, &B})
+						{
+							const double Off = S * Q->Half, Base = Q->Height + RoadLine::CrossHeight(Off, Q->Half, Q->Bank);
+							EdgeSettles = EdgeSettles || std::fabs(Settle(*Q, Q->At + Q->Left * Off, Base) - Base) > 1e-4;
+						}
 					const int Steps = std::max(1, int(std::ceil((Sb.Along - Sa.Along) / 1.5)));
 					for (int St = 0; St < Steps; ++St)
 					{
@@ -4984,10 +5037,43 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 						const double C0 = 0.12 + 0.2 * Wob(R0.Along, 91) * Wob(R0.Along * 2.3, 92), C1 = 0.12 + 0.2 * Wob(R1.Along, 91) * Wob(R1.Along * 2.3, 92);
 						const double L0 = 0.3 + 0.25 * Wob(R0.Along, 93), L1 = 0.3 + 0.25 * Wob(R1.Along, 93);
 						// (offsets out from the edge, as the band runs left to right on this side)
+						// ([smooth junctions stage 7] each point's settling onto the roads it joins taken as the tarmac's own is, straight
+						// between this bit's two rows, not worked out afresh at each 1.5 m: near a junction the worn edge stood 1-4 cm
+						// over the tarmac it lies on, 2-4 m2 a junction round the map's roundabouts not drawn round, Milton Keynes.
+						// WHOLE_EDGESETTLEOLD: as before)
+						const auto Corr = [&](const Row& Rw, double Off)
+						{
+							if (EdgeSettleOld || !EdgeSettles || B.Along - A.Along < 1e-6) return 0.0;
+							const double U = std::clamp((Rw.Along - A.Along) / (B.Along - A.Along), 0.0, 1.0);
+							const auto Gap = [&](const Row& Q)
+							{
+								const double Base = Q.Height + RoadLine::CrossHeight(Off, Q.Half, Q.Bank);
+								return Settle(Q, Q.At + Q.Left * Off, Base) - Base;
+							};
+							return Gap(A) + (Gap(B) - Gap(A)) * U - Gap(Rw);
+						};
 						const auto Band = [&](double From0, double To0, double From1, double To1, double LiftFrom, double LiftTo, const float* ColFrom, const float* ColTo)
 						{
-							if (S > 0.0) Graded(R0, R1, R0.Half + To0, R0.Half + From0, R1.Half + To1, R1.Half + From1, LiftTo, LiftFrom, ColTo, ColFrom);
-							else Graded(R0, R1, -R0.Half - From0, -R0.Half - To0, -R1.Half - From1, -R1.Half - To1, LiftFrom, LiftTo, ColFrom, ColTo);
+							if (EdgeSettleOld)
+							{
+								if (S > 0.0) Graded(R0, R1, R0.Half + To0, R0.Half + From0, R1.Half + To1, R1.Half + From1, LiftTo, LiftFrom, ColTo, ColFrom);
+								else Graded(R0, R1, -R0.Half - From0, -R0.Half - To0, -R1.Half - From1, -R1.Half - To1, LiftFrom, LiftTo, ColFrom, ColTo);
+								return;
+							}
+							const double Ta0 = S * (R0.Half + To0), Fa0 = S * (R0.Half + From0), Ta1 = S * (R1.Half + To1), Fa1 = S * (R1.Half + From1);
+							RideMesh& M = *Into;
+							const uint32_t V = uint32_t(M.Vertices());
+							if (S > 0.0)
+							{
+								Put(R0, Ta0, LiftTo + Corr(R0, Ta0), ColTo); Put(R0, Fa0, LiftFrom + Corr(R0, Fa0), ColFrom);
+								Put(R1, Ta1, LiftTo + Corr(R1, Ta1), ColTo); Put(R1, Fa1, LiftFrom + Corr(R1, Fa1), ColFrom);
+							}
+							else
+							{
+								Put(R0, Fa0, LiftFrom + Corr(R0, Fa0), ColFrom); Put(R0, Ta0, LiftTo + Corr(R0, Ta0), ColTo);
+								Put(R1, Fa1, LiftFrom + Corr(R1, Fa1), ColFrom); Put(R1, Ta1, LiftTo + Corr(R1, Ta1), ColTo);
+							}
+							M.Idx.insert(M.Idx.end(), {V, V + 1, V + 2, V + 1, V + 3, V + 2});
 						};
 						// (beenster, build 148: no border strip. The tarmac runs right to its edge and the grass
 						// comes over it: one band from C in on the tarmac to L out, its colour running from the
@@ -5636,6 +5722,28 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			for (int S = 0; S < Segs && !StreetCorner && !InRingMouth; ++S)
 			{
 				if (SegOpen[S]) continue;
+				// ([smooth junctions stage 7] none where its grass would lie on a road's tarmac, the main road's own beyond a
+				// sharp mouth or another's: 1-10 cm over it, 3-6 m2 a junction, Plymouth, Telford. WHOLE_CORNERONTAROLD: as before)
+				{
+#if defined(_MSC_VER)
+					static const bool CornerOnTarOld = false;
+#else
+					static const bool CornerOnTarOld = std::getenv("WHOLE_CORNERONTAROLD") != nullptr;
+#endif
+					if (!CornerOnTarOld)
+					{
+						NearOpts AnyRoad;
+						AnyRoad.NoDecks = true;
+						AnyRoad.NoBores = true;
+						bool OnTar = false;
+						for (const P2& Q : {(CurveMid[S] + CurveMid[S + 1]) * 0.5, (CurveOut[S] + CurveOut[S + 1]) * 0.5, CurveMid[S], CurveMid[S + 1]})
+						{
+							NearHit Hit;
+							OnTar = OnTar || (NearestOf(Q.X, Q.Z, AnyRoad, Hit) && Hit.Dist < Hit.Half - 0.05 && std::fabs(Hit.Height - CurveH[S]) < 1.5);
+						}
+						if (OnTar) continue;
+					}
+				}
 				// (as two triangles, each made to face up: on a tight curve the four points may not lie in order)
 				const P3 In0 = At3(CurveAt[S], CurveH[S]), In1 = At3(CurveAt[S + 1], CurveH[S + 1]), Mid0 = At3(CurveMid[S], CurveH[S] - ShoulderDip), Mid1 = At3(CurveMid[S + 1], CurveH[S + 1] - ShoulderDip),
 					Out0 = At3(CurveOut[S], CurveH[S] - ShoulderDrop), Out1 = At3(CurveOut[S + 1], CurveH[S + 1] - ShoulderDrop);
