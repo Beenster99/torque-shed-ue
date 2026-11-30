@@ -1,0 +1,167 @@
+{
+ "about": "The road traffic's sounds for TorqueSfx, made by Tools/audio/make_traffic_sounds.py from maths alone, and the AI bikers' from our own engine recordings (the repository root's engine_*.wav). UTorqueSfx reads this after the trains'; the files are relative to this folder. Traffic/TrafficSound.cpp plays them.",
+ "bikers": [
+  "traffic_biker_0",
+  "traffic_biker_1",
+  "traffic_biker_2",
+  "traffic_biker_3",
+  "traffic_biker_4",
+  "traffic_biker_5",
+  "traffic_biker_6"
+ ],
+ "ref_speed": {
+  "traffic_biker": 22.0,
+  "traffic_bus": 13.0,
+  "traffic_car": 20.0,
+  "traffic_coach": 22.0,
+  "traffic_lorry": 18.0,
+  "traffic_tractor": 9.0,
+  "traffic_tyres_car": 20.0,
+  "traffic_tyres_heavy": 20.0,
+  "traffic_van": 20.0,
+  "traffic_wind": 20.0
+ },
+ "sounds": {
+  "traffic_airbrake": {
+   "files": [
+    "traffic_airbrake_0.wav",
+    "traffic_airbrake_1.wav"
+   ],
+   "from": "synth",
+   "loop": false
+  },
+  "traffic_biker_0": {
+   "files": [
+    "traffic_biker_0.wav"
+   ],
+   "from": "recording engine_twin360_650.wav",
+   "loop": true
+  },
+  "traffic_biker_1": {
+   "files": [
+    "traffic_biker_1.wav"
+   ],
+   "from": "recording engine_triple_765.wav",
+   "loop": true
+  },
+  "traffic_biker_2": {
+   "files": [
+    "traffic_biker_2.wav"
+   ],
+   "from": "recording engine_inline4_1000.wav",
+   "loop": true
+  },
+  "traffic_biker_3": {
+   "files": [
+    "traffic_biker_3.wav"
+   ],
+   "from": "recording engine_vtwin90_1000.wav",
+   "loop": true
+  },
+  "traffic_biker_4": {
+   "files": [
+    "traffic_biker_4.wav"
+   ],
+   "from": "recording engine_single_450.wav",
+   "loop": true
+  },
+  "traffic_biker_5": {
+   "files": [
+    "traffic_biker_5.wav"
+   ],
+   "from": "recording engine_parallel_900.wav",
+   "loop": true
+  },
+  "traffic_biker_6": {
+   "files": [
+    "traffic_biker_6.wav"
+   ],
+   "from": "recording engine_boxer_1250.wav",
+   "loop": true
+  },
+  "traffic_bus": {
+   "files": [
+    "traffic_bus.wav"
+   ],
+   "from": "synth",
+   "loop": true
+  },
+  "traffic_bus_doors": {
+   "files": [
+    "traffic_bus_doors_0.wav"
+   ],
+   "from": "synth",
+   "loop": false
+  },
+  "traffic_car": {
+   "files": [
+    "traffic_car.wav"
+   ],
+   "from": "synth",
+   "loop": true
+  },
+  "traffic_coach": {
+   "files": [
+    "traffic_coach.wav"
+   ],
+   "from": "synth",
+   "loop": true
+  },
+  "traffic_horn_car": {
+   "files": [
+    "traffic_horn_car_0.wav"
+   ],
+   "from": "synth",
+   "loop": false
+  },
+  "traffic_horn_lorry": {
+   "files": [
+    "traffic_horn_lorry_0.wav"
+   ],
+   "from": "synth",
+   "loop": false
+  },
+  "traffic_lorry": {
+   "files": [
+    "traffic_lorry.wav"
+   ],
+   "from": "synth",
+   "loop": true
+  },
+  "traffic_tractor": {
+   "files": [
+    "traffic_tractor.wav"
+   ],
+   "from": "synth",
+   "loop": true
+  },
+  "traffic_tyres_car": {
+   "files": [
+    "traffic_tyres_car.wav"
+   ],
+   "from": "synth",
+   "loop": true
+  },
+  "traffic_tyres_heavy": {
+   "files": [
+    "traffic_tyres_heavy.wav"
+   ],
+   "from": "synth",
+   "loop": true
+  },
+  "traffic_van": {
+   "files": [
+    "traffic_van.wav"
+   ],
+   "from": "synth",
+   "loop": true
+  },
+  "traffic_wind": {
+   "files": [
+    "traffic_wind.wav"
+   ],
+   "from": "synth",
+   "loop": true
+  }
+ }
+}

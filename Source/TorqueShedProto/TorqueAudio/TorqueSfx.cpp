@@ -67,6 +67,10 @@ std::shared_ptr<TorqueSfxBank::FBank> TheBank()
 		FString CrossingText;
 		if (FFileHelper::LoadFileToString(CrossingText, *FPaths::Combine(FPaths::ProjectDir(), TEXT("Data/Audio/Crossing/manifest.json"))))
 			UE_LOG(LogTemp, Log, TEXT("Torque: the level crossings' sounds %s"), Bank->Add(TCHAR_TO_UTF8(*CrossingText), "../Crossing/") ? TEXT("added") : TEXT("unreadable"));
+		// [AI traffic, stage 5] The traffic's engines, tyres and air brakes (Tools/audio/make_traffic_sounds.py; Traffic/TrafficSound.cpp).
+		FString TrafficText;
+		if (FFileHelper::LoadFileToString(TrafficText, *FPaths::Combine(FPaths::ProjectDir(), TEXT("Data/Audio/Traffic/manifest.json"))))
+			UE_LOG(LogTemp, Log, TEXT("Torque: the traffic's sounds %s"), Bank->Add(TCHAR_TO_UTF8(*TrafficText), "../Traffic/") ? TEXT("added") : TEXT("unreadable"));
 		// Every take but the place beds read in the background, so the first of each doesn't stall.
 		std::shared_ptr<TorqueSfxBank::FBank> Keep = Bank;
 		Async(EAsyncExecution::ThreadPool, [Keep] {
