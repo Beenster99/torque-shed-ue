@@ -494,6 +494,24 @@ Out Step(const Rider& R, State& S, const Road& Rd, const std::vector<Other>& Nea
 			if (S.M == Mode::Filter && S.Across > TargetAcross + 0.3) TargetSpeed = 0.0;   // (no room beside the queue: wait)
 		}
 	}
+	// (178: never across onto one going its way beside it, whichever way it moves over: a queue it's filtering past,
+	// another biker filtering alongside. The soak had two filtering side by side at a junction squeezed into one by
+	// an oncoming car, and one put down the kerb side of a queue. With no room it stays put and waits.)
+	{
+		double Floor = -1e9, Ceil = 1e9;
+		for (const Other& X : Near)
+			if (X.bSameWay && X.Ahead < 1.0 && X.Ahead > -X.Length - BikeLength - 1.0)
+			{
+				const double Clear = X.Width * 0.5 + 0.3 + BikeHalfWidth;
+				if (X.Across < S.Across - 0.1) Floor = std::max(Floor, X.Across + Clear);
+				else if (X.Across > S.Across + 0.1) Ceil = std::min(Ceil, X.Across - Clear);
+			}
+		const double Was = TargetAcross;
+		if (TargetAcross < S.Across && TargetAcross < Floor) TargetAcross = std::min(Floor, S.Across);
+		if (TargetAcross > S.Across && TargetAcross > Ceil) TargetAcross = std::max(Ceil, S.Across);
+		// (held off the line it wanted, for one coming the other way: it waits there)
+		if (TargetAcross > Was + 0.3 && (S.M == Mode::Filter || S.M == Mode::Follow || S.M == Mode::Cruise)) TargetSpeed = std::min(TargetSpeed, 0.0);
+	}
 	// --- Speed: towards the target, keeping a gap behind whatever is in its strip ------------------------------------
 	{
 		// (a stopped or slow thing in the lane right ahead always counts, whatever the mode: never ride into it)
