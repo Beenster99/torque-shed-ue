@@ -316,6 +316,7 @@ void Stream::Gather(const std::vector<Rider>& Riders)
 			B.S = S;
 			B.Left = Left;
 			B.RiderId = R.Id;
+			B.Gesture = R.Gesture;
 			B.V = R.Vx * At.Fx + R.Vz * At.Fz;
 			// Its lane: left of the middle is the +S lane where they keep left. Near the middle it is in both.
 			const int LeftDir = Ra->KeepLeft ? 1 : -1;
@@ -419,6 +420,14 @@ bool Stream::SpawnOne()
 	if (At.Junction) return false;
 	int Dir = Rand(0.0, 1.0) < 0.5 ? 1 : -1;
 	if (At.OneWay != 0) Dir = At.OneWay;
+	// (none sent towards the riders along a road that turns one way against it before it gets to them, nor away along
+	// one that does within sight: traffic_stream.gd's slip road rule)
+	if (AgainstAhead(*R, S, Dir, SpawnFar + 200.0) <= SpawnFar + 200.0)
+	{
+		if (At.OneWay != 0) return false;
+		Dir = -Dir;
+		if (AgainstAhead(*R, S, Dir, SpawnFar + 200.0) <= SpawnFar + 200.0) return false;
+	}
 	if (!ClearAt(R->Id, S, Dir, 30.0)) return false;
 	EKind Kind = PickKind(At.Busy, At.Half);
 	if (Set.Bikers && (!Set.On || Rand(0.0, 1.0) < (At.Busy > 0.5 ? 0.05 : 0.12))) Kind = EKind::Biker;
@@ -440,7 +449,34 @@ bool Stream::SpawnOne()
 	V.V = std::min(V.Pace * DriveLimit(At), std::sqrt(SpecOf(Kind).Grip / std::max(std::fabs(R->Curvature(S)), 0.0005))) * 0.9;
 	V.LastV = V.V;
 	List.push_back(V);
+	// Bikers ride alone or two or three together: the rest behind the first, 15 to 20 m apart, at its pace.
+	if (Kind == EKind::Biker && int(List.size()) + 1 < MaxVehicles && Rand(0.0, 1.0) < 0.4)
+	{
+		List.back().Group = V.Id;
+		const int More = Rand(0.0, 1.0) < 0.6 ? 1 : 2;
+		for (int K = 1; K <= More && int(List.size()) < MaxVehicles; ++K)
+		{
+			Vehicle Next = V;
+			Next.Id = NewId();
+			Next.Group = V.Id;
+			Next.S = V.S - V.Dir * K * Rand(15.0, 20.0);
+			if (Next.S < R->SMin() + 20.0 || Next.S > R->SMax() - 20.0 || !ClearAt(R->Id, Next.S, Dir, 8.0) || SeenAt(*R, Next.S, Dir, Kind)) break;
+			List.push_back(Next);
+		}
+	}
 	return true;
+}
+
+double Stream::AgainstAhead(const Rail& R, double S, int Dir, double Look) const
+{
+	for (double D = 0.0; D <= Look; D += 8.0)
+	{
+		const double At = S + Dir * D;
+		if (At < R.SMin() || At > R.SMax()) return D;
+		const signed char One = R.At(At).OneWay;
+		if (One != 0 && One != Dir) return D;
+	}
+	return Look + 1.0;
 }
 
 uint32_t Stream::SpawnAt(EKind Kind, int RailId, double S, int Dir, double Speed)
@@ -564,9 +600,16 @@ void Stream::Drive(Vehicle& V, double Dt)
 	for (const Block& B : Blocks)
 		if (B.Rail == V.Rail && (B.Dir == 0 || B.Dir == V.Dir)) Follow(V, B.S, 1.1, Half, B.V * V.Dir, Hold);
 	Allow = std::min(Allow, Hold);
-	// The end of its rail: stop short of it (it is gone once nobody is looking).
-	const double ToEnd = V.Dir > 0 ? R->SMax() - V.S : V.S - R->SMin();
-	Allow = std::min(Allow, StopFor(ToEnd - Half - 2.0, Sp.Brake));
+	// The end of its rail, or a stretch one way against it: stop short (it is gone once nobody is looking).
+	V.EndT -= Dt;
+	if (V.EndT <= 0.0)
+	{
+		V.EndT = 1.0;
+		V.ToEnd = AgainstAhead(*R, V.S + V.Dir * Half, V.Dir, std::max(60.0, V.V * V.V / (2.0 * Sp.Brake * 0.5) + 60.0));
+	}
+	else
+		V.ToEnd -= V.V * Dt;
+	Allow = std::min(Allow, StopFor(V.ToEnd - 2.0, Sp.Brake));
 	if (V.Stopped > 0.0)
 	{
 		V.Stopped -= Dt;
@@ -615,6 +658,7 @@ bool Stream::Look(uint32_t Id, BrainIn& In) const
 		N.Length = SpecOf(O.Kind).Length;
 		N.Shift = O.Shift;
 		N.Out = O.Out;
+		N.Group = O.Group;
 		N.Dir = O.Dir == Me->Dir ? 1 : -1;
 		if (O.Dir == Me->Dir && std::fabs(N.Along) < 200.0) In.Same.push_back(N);
 		else if (O.Dir != Me->Dir && N.Along > -50.0 && N.Along < 400.0) In.Oncoming.push_back(N);
@@ -627,6 +671,7 @@ bool Stream::Look(uint32_t Id, BrainIn& In) const
 		Near N;
 		N.Player = true;
 		N.RiderId = B.RiderId;
+		N.Gesture = B.Gesture;
 		N.Kind = EKind::Biker;
 		N.Length = 2.2;
 		N.Along = (B.S - Me->S) * Me->Dir;
@@ -704,10 +749,10 @@ void Stream::Step(double Dt, const std::vector<Rider>& Riders)
 			const bool Wrong = R && R->At(V.S).OneWay != 0 && R->At(V.S).OneWay != V.Dir;
 			const double From = FromFocus(V.Rail, V.S);
 			const bool Seen = R && SeenAt(*R, V.S, V.Dir, V.Kind);
-			const bool Stuck = V.V < 0.3 && V.Stopped <= 0.0 && R && (V.Dir > 0 ? R->SMax() - V.S : V.S - R->SMin()) < 40.0;
+			const bool Stuck = V.V < 0.3 && V.Stopped <= 0.0 && R && V.ToEnd < 40.0;
 			const bool SwitchedOff = (!Set.On && V.Kind != EKind::Biker) || (!Set.Bikers && V.Kind == EKind::Biker);
-			const bool Must = From > Despawn || Off || Wrong || SwitchedOff;
-			const bool May = !Seen && ((Extra > 0 && From > 200.0) || Stuck);
+			const bool Must = From > Despawn || !R || SwitchedOff;
+			const bool May = !Seen && ((Extra > 0 && From > 200.0) || Stuck || Wrong || Off);
 			if (Must || May)
 			{
 				if (Seen && !SwitchedOff && From <= Despawn) ++Checks.RemovedInView;
