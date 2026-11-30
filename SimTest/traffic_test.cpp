@@ -344,6 +344,12 @@ int main()
 		Riders[0].X = 40.0;
 		Riders[0].Z = 40.0;
 		T.SetRiderRail(1, MainId);
+		int Notes = 0;
+		T.Checks.Note = [&Notes](const char* What, const Vehicle& A, const Vehicle& B) {
+			if (getenv("TDBG") && ++Notes <= 12)
+				std::printf("  %s: %u %s rail %d S %.1f dir %d v %.1f pend %u | %u %s rail %d S %.1f dir %d v %.1f pend %u\n", What, A.Id, KindName(A.Kind), A.Rail, A.S, A.Dir, A.V,
+					A.Pending, B.Id, KindName(B.Kind), B.Rail, B.S, B.Dir, B.V, B.Pending);
+		};
 		double Clock = 0.0, NextMain = 0.0, NextCross = 0.0;
 		int Made = 0;
 		std::mt19937 Gaps(3);
@@ -507,6 +513,80 @@ int main()
 		}
 		std::printf("level crossing: %d made, %d vehicle-steps over the line while it warned, %d stood waiting\n", Made, OnWhileShut, Stood);
 		Expect(Made > 60 && OnWhileShut == 0 && Stood > 0, "level crossing: traffic stands while it warns, and goes when it opens");
+	}
+	// --- [stage 7] a bus stop: buses pull in and stand a while (not at every stop), cars go by ---
+	{
+		Stream T;
+		T.SeedRng = 11;
+		T.Set.On = true;
+		Rail Road;
+		for (double D = -1500.0; D <= 1500.0; D += 4.0)
+		{
+			RailPoint P;
+			P.X = D;
+			P.Half = 3.5;
+			P.Limit = 13.4;
+			Road.Pts.push_back(P);
+		}
+		Road.Measure(-1500.0);
+		for (const int Dir : {1, -1})
+		{
+			RailStop St;
+			St.Dir = Dir;
+			St.Kind = EStop::Bus;
+			St.S = Dir * 4.0;
+			Road.Stops.push_back(St);
+		}
+		std::sort(Road.Stops.begin(), Road.Stops.end(), [](const RailStop& A, const RailStop& B) { return A.S < B.S; });
+		const int Id = T.AddRail(std::move(Road)).Id;
+		std::vector<Rider> Riders(1);
+		Riders[0].Id = 1;
+		Riders[0].X = 30.0;
+		Riders[0].Z = 40.0;
+		T.SetRiderRail(1, Id);
+		std::map<uint32_t, double> StoodFor;
+		std::map<uint32_t, bool> IsBus, InToKerb, OutIndicated;
+		double Next = 0.0;
+		for (double Tm = 0.0; Tm < 900.0; Tm += 1.0 / 30.0)
+		{
+			if (Tm >= Next)
+			{
+				Next = Tm + 30.0;
+				// (buses one way, cars the other: nothing held up behind a bus here)
+				if (const uint32_t B = T.SpawnAt(EKind::BusSingle, Id, 500.0, -1)) IsBus[B] = true;
+				if (const uint32_t C = T.SpawnAt(EKind::Hatchback, Id, -500.0, 1)) IsBus[C] = false;
+			}
+			T.Step(1.0 / 30.0, Riders);
+			for (const Vehicle& V : T.Vehicles())
+			{
+				if (V.V < 0.3 && std::fabs(V.S) < 20.0)
+				{
+					StoodFor[V.Id] += 1.0 / 30.0;
+					if (V.Shift < -0.3) InToKerb[V.Id] = true;
+				}
+				if (V.V > 2.0 && V.Ind == 1 && (V.S - 4.0 * V.Dir) * V.Dir > 0.0 && (V.S * V.Dir) < 30.0) OutIndicated[V.Id] = true;
+			}
+		}
+		int Buses = 0, Called = 0, CarsStood = 0, BadDwell = 0, NotIn = 0, NoInd = 0;
+		for (const auto& Kv : IsBus)
+		{
+			const double Stood = StoodFor.count(Kv.first) ? StoodFor[Kv.first] : 0.0;
+			if (!Kv.second)
+			{
+				CarsStood += Stood > 0.0;
+				continue;
+			}
+			++Buses;
+			if (Stood <= 0.0) continue;
+			++Called;
+			BadDwell += Stood < 7.0 || Stood > 27.0;
+			NotIn += !InToKerb[Kv.first];
+			NoInd += !OutIndicated[Kv.first];
+		}
+		std::printf("bus stop: %d buses, %d called (%d stood too short or long, %d not in to the kerb, %d didn't indicate out), %d cars stood\n",
+			Buses, Called, BadDwell, NotIn, NoInd, CarsStood);
+		Expect(Buses >= 20 && Called > Buses / 3 && Called < Buses && BadDwell == 0 && NotIn == 0 && NoInd == 0 && CarsStood == 0,
+			"bus stop: buses pull in and stand 8-25 s at most stops, indicate out, cars go by");
 	}
 	std::printf("%s (%d failed)\n", Fails ? "FAILED" : "ALL PASSED", Fails);
 	return Fails ? 1 : 0;

@@ -6,6 +6,7 @@
 #include "TrafficRoads.h"
 #include "WorldRide.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -18,6 +19,7 @@ int TrafficRide(const RidePlan& Plan)
 	using namespace TorqueTraffic;
 	TorqueTraffic::Stream T;
 	T.SeedRng = 11;
+	if (const char* Sd = std::getenv("WORLD_RIDE_TRAFFIC_SEED")) T.SeedRng = uint32_t(std::atoi(Sd));   // [stage 8] soak runs
 	T.Set.On = true;
 	T.Set.Bikers = true;
 	if (const char* A = std::getenv("WORLD_RIDE_TRAFFIC_AMOUNT")) T.Set.Amount = std::atof(A);
@@ -39,14 +41,14 @@ int TrafficRide(const RidePlan& Plan)
 	std::printf("traffic: the ride's rail %.1f km, %d points (%d one way, %d in junctions, %d built up)\n", (R.SMax() - R.SMin()) / 1000.0, int(R.Pts.size()), OneWay,
 		Junction, Busy);
 	// [stage 4] its stops
-	int Kinds[6] = {0, 0, 0, 0, 0, 0}, Turns = 0;
+	int Kinds[7] = {0, 0, 0, 0, 0, 0, 0}, Turns = 0;
 	for (const RailStop& St : R.Stops)
 	{
 		++Kinds[int(St.Kind)];
 		Turns += St.Turn != 0;
 	}
-	std::printf("traffic: the ride's rail's stops: %d give way, %d lights, %d roundabout entries, %d right turns across, %d left turns off (%d indicated), %d level crossing lines\n",
-		Kinds[0], Kinds[1], Kinds[2], Kinds[3], Kinds[4], Turns, Kinds[5]);
+	std::printf("traffic: the ride's rail's stops: %d give way, %d lights, %d roundabout entries, %d right turns across, %d left turns off (%d indicated), %d level crossing lines, %d bus stops\n",
+		Kinds[0], Kinds[1], Kinds[2], Kinds[3], Kinds[4], Turns, Kinds[5], Kinds[6]);
 	int Notes = 0;
 	T.Checks.Note = [&](const char* What, const Vehicle& A, const Vehicle& B) {
 		if (++Notes > 12) return;
@@ -61,6 +63,7 @@ int TrafficRide(const RidePlan& Plan)
 	Riders[0].Id = 1;
 	T.SetRiderRail(1, RoadId);
 	double S = R.SMin() + 5.0, Tm = 0.0, MostOut = 0.0, SumOut = 0.0;
+	std::vector<uint32_t> Buses;
 	int Steps = 0, FeedersMade = 0, OnFeeders = 0, FeederStops = 0, DualHalves = 0;
 	double FedAt = -1e9, FeedMs = 0.0;
 	const double Dt = 0.1;
@@ -114,6 +117,8 @@ int TrafficRide(const RidePlan& Plan)
 		for (const Vehicle& Ve : T.Vehicles())
 			if (const Rail* Vr = T.RailOf(Ve.Rail)) OnFeeders += Vr->Feeder ? 1 : 0;
 		SumOut += double(T.Vehicles().size());
+		for (const Vehicle& Ve : T.Vehicles())
+			if ((Ve.Kind == EKind::BusSingle || Ve.Kind == EKind::BusDouble) && std::find(Buses.begin(), Buses.end(), Ve.Id) == Buses.end()) Buses.push_back(Ve.Id);
 		++Steps;
 	}
 	const TorqueTraffic::Stream::Check& C = T.Checks;
@@ -126,6 +131,7 @@ int TrafficRide(const RidePlan& Plan)
 	Fails += (C.RanRed > 0) + (C.Collisions > 0) + (C.LongestWait > 120.0);
 	std::printf("traffic: %d of the side roads' rails are mostly one way (a dual's other half, or one-way streets)\n", DualHalves);
 	std::printf("traffic: single track: pulled over %d times, squeezed %d steps (worst %.2f m short)\n", C.PulledOver, C.Squeezed, C.WorstSqueeze);
+	std::printf("traffic: towns: %d buses out, called at stops %d times\n", int(Buses.size()), C.BusCalls);
 	Fails += C.WorstSqueeze > 0.3;
 	// Rails for riders roaming off the ride: the middle of some of the roads beside it.
 	int Made = 0, Tried = 0;
