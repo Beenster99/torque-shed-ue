@@ -588,6 +588,67 @@ int main()
 		Expect(Buses >= 20 && Called > Buses / 3 && Called < Buses && BadDwell == 0 && NotIn == 0 && NoInd == 0 && CarsStood == 0,
 			"bus stop: buses pull in and stand 8-25 s at most stops, indicate out, cars go by");
 	}
+	// --- [178] a bike stood in the road: traffic waits a moment, then goes round it when nothing is coming (some made far
+	// off are let go by the stream unseen: those that come up all get by) ---
+	{
+		Stream T;
+		T.SeedRng = 13;
+		T.Set.On = true;
+		Rail Road;
+		for (double D = -1500.0; D <= 1500.0; D += 4.0)
+		{
+			RailPoint P;
+			P.X = D;
+			P.Half = 3.2;
+			P.Limit = 26.8;
+			Road.Pts.push_back(P);
+		}
+		Road.Measure(-1500.0);
+		const int Id = T.AddRail(std::move(Road)).Id;
+		std::vector<Rider> Riders(1);
+		Riders[0].Id = 1;
+		Riders[0].X = 0.0;
+		Riders[0].Z = -1.4;   // (in the +x lane, keeping left: north of the middle)
+		T.SetRiderRail(1, Id);
+		int Past = 0, Made = 0, Hits = 0, Wrong = 0;
+		double Next = 0.0, NextOn = 5.0, Closest = 1e9;
+		std::vector<uint32_t> Counted;
+		for (double Tm = 0.0; Tm < 600.0; Tm += 1.0 / 30.0)
+		{
+			if (Tm >= Next)
+			{
+				Next = Tm + 15.0;
+				Made += T.SpawnAt(EKind::Hatchback, Id, -500.0, 1) != 0;
+			}
+			if (Tm >= NextOn)
+			{
+				NextOn = Tm + 40.0;
+				T.SpawnAt(EKind::VanPanel, Id, 600.0, -1);
+			}
+			T.Step(1.0 / 30.0, Riders);
+			std::vector<VehicleView> Seen;
+			T.Views(Seen);
+			for (const VehicleView& Vv : Seen)
+			{
+				const double Dx = std::fabs(Vv.X - Riders[0].X), Dz = std::fabs(Vv.Z - Riders[0].Z);
+				const double Len = SpecOf(Vv.Kind).Length * 0.5, W = SpecOf(Vv.Kind).HalfWidth;
+				if (Dx < Len + 1.1) Closest = std::min(Closest, Dz - W - 0.4);
+				Hits += Dx < Len + 1.1 && Dz < W + 0.4;
+			}
+			for (const Vehicle& V : T.Vehicles())
+				if (V.Dir == 1 && V.S > 40.0 && std::find(Counted.begin(), Counted.end(), V.Id) == Counted.end())
+				{
+					Counted.push_back(V.Id);
+					++Past;
+				}
+			Wrong += T.Checks.Collisions + T.Checks.Overlaps;
+		}
+		int Queued = 0;
+		for (const Vehicle& V : T.Vehicles()) Queued += V.Dir == 1 && V.S <= 40.0;
+		std::printf("bike stood in the road: %d still coming up or waiting at the end\n", Queued);
+		std::printf("bike stood in the road: %d cars made, %d went round it, %d steps touching it (closest %.2f m clear), %d crashes\n", Made, Past, Hits, Closest, Wrong);
+		Expect(Made > 20 && Past >= 20 && Queued <= 4 && Hits == 0 && Closest > 0.5 && Wrong == 0, "bike stood in the road: traffic goes round it, wide, when clear");
+	}
 	// --- [178] the robot rider hangs back behind traffic in its path, stops short of one stood, ignores the oncoming ---
 	{
 		std::vector<VehicleView> Shown(3);
