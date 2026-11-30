@@ -25,4 +25,9 @@ constexpr double TurnMost = 0.9;     // radians (about 50 degrees): the most it 
 bool RailFor(const TorqueWorld::RidePlan& Plan, double X, double Z, Rail& Out);
 // The rail a Key says (a co-op client: the host's rail). False if any of its roads isn't laid here yet.
 bool RailFromKey(const TorqueWorld::RidePlan& Plan, const std::string& Key, Rail& Out);
+// [stage 4] The rails of the side roads off rail On within Along m of S (each from 40 m up the side road, carried on
+// through its junctions: onto the rider's road where it meets it), so traffic comes out of junctions, gives way and
+// turns. At most Most of them, nearest first; Feeder set. A rail already in Have (by key) is left out.
+void FeedersFor(const TorqueWorld::RidePlan& Plan, const Rail& On, double S, double Along, int Most, const std::vector<std::string>& Have,
+	std::vector<Rail>& Out);
 } // namespace TorqueTraffic

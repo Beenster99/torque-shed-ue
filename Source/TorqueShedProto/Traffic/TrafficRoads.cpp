@@ -94,10 +94,27 @@ struct RideIndex
 	}
 };
 
+// [stage 4] Whether traffic may turn at a junction (beenster: only where the junction checker passes it). The checker
+// runs in SimTest, so until the junctions thread gives the game a pass mark per place: a plain one only (a T, a
+// crossroads, a fork, a bend or a roundabout, not sprawling, paved, not a dual carriageway's gap or a slip).
+bool TurnOk(const RidePlan::JunctionPlace& J)
+{
+	using EJ = RidePlan::EJunction;
+	const bool Plain = J.Kind == EJ::T || J.Kind == EJ::Cross || J.Kind == EJ::Bend || J.Kind == EJ::Fork || J.Kind == EJ::Ring || J.Kind == EJ::Mini;
+	return Plain && J.Span <= RidePlan::JunctionSpanMost && !J.Unpaved && !J.Dual;
+}
+const RidePlan::JunctionPlace* PlaceAt(const RidePlan& Plan, int Node)
+{
+	return Node >= 0 && size_t(Node) < Plan.JunctionOfNode.size() && Plan.JunctionOfNode[size_t(Node)] >= 0
+		? &Plan.JunctionPlaces[size_t(Plan.JunctionOfNode[size_t(Node)])] : nullptr;
+}
+constexpr double TurnAt = 0.35;   // (a change of heading more than this at a junction is a turn: about 20 degrees)
+
 // Carries a rail on from Node, heading Heading, having come along road ArrivedWhich: the parts outward, up to Reach m.
 void CarryOn(const RidePlan& Plan, const RideIndex& Ride, int Node, P2 Heading, int ArrivedWhich, double Reach, std::unordered_set<int>& Used,
-	std::vector<Part>& Out)
+	std::vector<Part>& Out, bool& Refused, P2& RefusedAt)
 {
+	Refused = false;
 	const TorqueWorld::Region& G = Plan.Area.Roads;
 	for (int Guard = 0; Guard < 200 && Reach > 0.0; ++Guard)
 	{
@@ -109,6 +126,14 @@ void CarryOn(const RidePlan& Plan, const RideIndex& Ride, int Node, P2 Heading, 
 			const size_t I = Ride.R.Below(S);
 			const P2 Along = Unit(P2(Ride.R.Pts[I + 1].X - Ride.R.Pts[I].X, Ride.R.Pts[I + 1].Z - Ride.R.Pts[I].Z));
 			const bool Back = Along.X * Heading.X + Along.Z * Heading.Z < 0.0;
+			// (turning onto it: only at a junction traffic may turn at)
+			const RidePlan::JunctionPlace* Jr = PlaceAt(Plan, Node);
+			if (Jr && Jr->Roads >= 3 && std::fabs(Along.X * Heading.X + Along.Z * Heading.Z) < std::cos(TurnAt) && !TurnOk(*Jr))
+			{
+				Refused = true;
+				RefusedAt = At;
+				return;
+			}
 			Part P;
 			P.Which = 0;
 			P.Rev = Back;
@@ -121,8 +146,7 @@ void CarryOn(const RidePlan& Plan, const RideIndex& Ride, int Node, P2 Heading, 
 		}
 		// Which way on: the through road at a junction we came along the through road of, else the straightest.
 		const std::vector<int>& Adj = G.Adjacent[size_t(Node)];
-		const RidePlan::JunctionPlace* J = size_t(Node) < Plan.JunctionOfNode.size() && Plan.JunctionOfNode[size_t(Node)] >= 0
-			? &Plan.JunctionPlaces[size_t(Plan.JunctionOfNode[size_t(Node)])] : nullptr;
+		const RidePlan::JunctionPlace* J = PlaceAt(Plan, Node);
 		auto ThroughArm = [J](int Edge) {
 			if (!J) return false;
 			for (const RidePlan::JunctionArm& A : J->Arms)
@@ -154,6 +178,13 @@ void CarryOn(const RidePlan& Plan, const RideIndex& Ride, int Node, P2 Heading, 
 			}
 		}
 		if (Best < 0 || (!BestThrough && BestTurn > TurnMost)) return;
+		// (a turn at a junction traffic may not turn at: the rail ends there)
+		if (J && J->Roads >= 3 && BestTurn > TurnAt && !TurnOk(*J))
+		{
+			Refused = true;
+			RefusedAt = At;
+			return;
+		}
 		const std::vector<RoadPoint>& Pts = Plan.RoadOf(Best + 1);
 		const bool Front = Pts.front().At.DistanceTo(At) <= Pts.back().At.DistanceTo(At);
 		Part P;
@@ -168,6 +199,279 @@ void CarryOn(const RidePlan& Plan, const RideIndex& Ride, int Node, P2 Heading, 
 		Heading = Unit(Front ? Pts.back().At - Pts[Pts.size() - 2].At : Pts.front().At - Pts[1].At);
 		ArrivedWhich = Best + 1;
 	}
+}
+
+// [stage 4] A rail that ends at a junction it may not turn at stops short of it (its last part ends EndBack m back from
+// the junction), so nothing waits at its end out in the road it meets. AtTo: the part's To end is the junction's.
+constexpr double EndBack = 14.0;
+void TrimPart(const RidePlan& Plan, Part& P, const P2& Junction)
+{
+	const std::vector<RoadPoint>& Pts = Plan.RoadOf(P.Which);
+	const int Step = P.To >= P.From ? 1 : -1;
+	while (P.To != P.From && P.To - Step != P.From && size_t(P.To) < Pts.size() && Pts[size_t(P.To)].At.DistanceTo(Junction) < EndBack) P.To -= Step;
+}
+
+// [stage 4] The traffic lights' cycle start, as the scenery lays them (WorldRideScenery.cpp, OSM stage 5D): the same
+// hash of the junction's middle (RideSceneBits::Chance, salt 61), so a car stops on the red the rider sees.
+double SignalChance(double X, double Z, int Salt)
+{
+	uint32_t H = static_cast<uint32_t>(static_cast<int32_t>(std::floor(X * 8.0))) * 73856093u ^ static_cast<uint32_t>(static_cast<int32_t>(std::floor(Z * 8.0))) * 19349663u
+		^ static_cast<uint32_t>(Salt) * 83492791u;
+	H ^= H >> 13;
+	H *= 0x5bd1e995u;
+	H ^= H >> 15;
+	return double(H & 0xffffffu) / double(0x1000000);
+}
+
+uint32_t JunctionKey(double X, double Z, uint32_t Salt)
+{
+	uint32_t H = static_cast<uint32_t>(std::lround(X * 2.0)) * 73856093u ^ static_cast<uint32_t>(std::lround(Z * 2.0)) * 19349663u ^ Salt * 83492791u;
+	return H == 0 ? 1u : H;
+}
+
+// The runs of the rail within Reach of (X, Z): each one's nearest S.
+std::vector<double> Passes(const Rail& R, double X, double Z, double Reach)
+{
+	std::vector<double> Out;
+	bool In = false;
+	double BestS = 0.0, BestD = 1e18;
+	for (const RailPoint& P : R.Pts)
+	{
+		const double D = std::hypot(P.X - X, P.Z - Z);
+		if (D < Reach)
+		{
+			if (!In || D < BestD)
+			{
+				BestD = D;
+				BestS = P.S;
+			}
+			In = true;
+		}
+		else if (In)
+		{
+			Out.push_back(BestS);
+			In = false;
+			BestD = 1e18;
+		}
+	}
+	if (In) Out.push_back(BestS);
+	return Out;
+}
+
+// Back along the rail from S (going Dir towards the middle (X, Z)) to where it is Dist from it: that S (NaN if the rail
+// runs out first).
+double BackTo(const Rail& R, double S, int Dir, double X, double Z, double Dist)
+{
+	for (double Back = 0.0; Back < Dist + 60.0; Back += 0.5)
+	{
+		const double At = S - Dir * Back;
+		if (At < R.SMin() || At > R.SMax()) return NaN;
+		const Rail::Sample A = R.At(At);
+		if (std::hypot(A.X - X, A.Z - Z) >= Dist) return At;
+	}
+	return NaN;
+}
+
+void AddStops(const RidePlan& Plan, Rail& Out)
+{
+	const TorqueWorld::Region& G = Plan.Area.Roads;
+	Out.Stops.clear();
+	if (!Out.Valid()) return;
+	double X0 = 1e18, Z0 = 1e18, X1 = -1e18, Z1 = -1e18;
+	for (const RailPoint& P : Out.Pts)
+	{
+		X0 = std::min(X0, P.X);
+		Z0 = std::min(Z0, P.Z);
+		X1 = std::max(X1, P.X);
+		Z1 = std::max(Z1, P.Z);
+	}
+	auto InBox = [&](const P2& At, double Pad) { return At.X > X0 - Pad && At.X < X1 + Pad && At.Z > Z0 - Pad && At.Z < Z1 + Pad; };
+	auto Way = [&](double S, int Dir) {
+		const signed char Ow = Out.At(S).OneWay;
+		return Ow == 0 || Ow == Dir;
+	};
+
+	// 1. Traffic lights (the map's signal nodes, grouped as the scenery groups them: within 45 m of the group's first).
+	std::vector<P2> LitAt;
+	static constexpr double SignalReach = 45.0;
+	for (size_t Mi = 0; Mi < G.RoadPoints.size(); ++Mi)
+	{
+		const TorqueWorld::MappedPoint& Mp = G.RoadPoints[Mi];
+		if (Mp.Kind != "traffic_signals" && Mp.Kind != "crossing_signals") continue;
+		if (!InBox(Mp.At, 80.0)) continue;
+		std::vector<P2> Nodes;
+		bool First = true;
+		for (size_t Oi = 0; Oi < G.RoadPoints.size() && First; ++Oi)
+		{
+			const TorqueWorld::MappedPoint& O = G.RoadPoints[Oi];
+			if (O.Kind != "traffic_signals" && O.Kind != "crossing_signals") continue;
+			if (O.At.DistanceTo(Mp.At) > SignalReach) continue;
+			if (Oi < Mi) First = false;
+			Nodes.push_back(O.At);
+		}
+		if (!First) continue;
+		P2 Centre(0.0, 0.0);
+		for (const P2& Q : Nodes) Centre = Centre + Q;
+		Centre = Centre * (1.0 / double(Nodes.size()));
+		// (the widest road there, as the scenery measures it, for the stop line)
+		double Across = 0.0;
+		TorqueWorld::Rect Round;
+		Round.X0 = Centre.X - 60.0;
+		Round.Z0 = Centre.Z - 60.0;
+		Round.X1 = Centre.X + 60.0;
+		Round.Z1 = Centre.Z + 60.0;
+		for (const int Wr : Plan.RoadsNear(Round, false))
+		{
+			const std::vector<RoadPoint>& Pts = Plan.RoadOf(Wr);
+			if (Pts.size() < 2) continue;
+			size_t Best = 0;
+			double BestD = 1e18;
+			for (size_t Pk = 0; Pk < Pts.size(); ++Pk)
+			{
+				const double Dk = Pts[Pk].At.DistanceTo(Centre);
+				if (Dk < BestD)
+				{
+					BestD = Dk;
+					Best = Pk;
+				}
+			}
+			if (BestD > Pts[Best].Half + 8.0 || Pts[Best].Bridge || Pts[Best].Tunnel) continue;
+			Across = std::max(Across, Pts[Best].Half);
+		}
+		if (Across <= 0.0) continue;
+		const double Stop = std::clamp(Across + 2.5, 5.0, 25.0);
+		const double Start = std::fmod(SignalChance(std::floor(Centre.X / 40.0), std::floor(Centre.Z / 40.0), 61) * SignalCycle, SignalCycle);
+		const uint32_t Key = JunctionKey(Centre.X, Centre.Z, 7u);
+		bool Any = false;
+		for (const double Sc : Passes(Out, Centre.X, Centre.Z, Across + 6.0))
+		{
+			for (const int Dir : {1, -1})
+			{
+				const double S = BackTo(Out, Sc, Dir, Centre.X, Centre.Z, Stop);
+				if (std::isnan(S) || !Way(S, Dir)) continue;
+				const Rail::Sample A = Out.At(S);
+				const double Gx = A.Fx * Dir, Gz = A.Fz * Dir;   // (the way its traffic goes)
+				RailStop St;
+				St.S = S;
+				St.Dir = Dir;
+				St.Kind = EStop::Lights;
+				St.X = Centre.X;
+				St.Z = Centre.Z;
+				St.Start = std::fmod(Start + (std::fabs(Gx) > std::fabs(Gz) ? SignalCycle * 0.5 : 0.0), SignalCycle);
+				St.Junction = Key;
+				Out.Stops.push_back(St);
+				Any = true;
+			}
+		}
+		if (Any) LitAt.push_back(Centre);
+	}
+	auto Lit = [&](const P2& At) {
+		for (const P2& L : LitAt)
+			if (L.DistanceTo(At) < 35.0) return true;
+		return false;
+	};
+
+	// 2. Roundabouts: give way to the ring where the rail joins it.
+	for (size_t Ri = 0; Ri < Plan.RoadRings.size(); ++Ri)
+	{
+		const RidePlan::RoadRing& Rg = Plan.RoadRings[Ri];
+		if (!InBox(Rg.Mid, Rg.Radius + 40.0)) continue;
+		const double Band = std::max(Rg.Half, 3.0) + 1.0;
+		// (runs of the rail on the ring)
+		auto OnRing = [&](const RailPoint& P) { return std::fabs(Rg.OffOf(P2(P.X, P.Z))) < Band; };
+		for (size_t I = 1; I < Out.Pts.size(); ++I)
+		{
+			const bool Was = OnRing(Out.Pts[I - 1]), Is = OnRing(Out.Pts[I]);
+			if (Was == Is) continue;
+			// Joining it going + (off then on at I), or going - (on at I-1 then off at I).
+			const int Dir = Is ? 1 : -1;
+			const RailPoint& Join = Is ? Out.Pts[I] : Out.Pts[I - 1];
+			const double S = Join.S - Dir * 2.0;
+			if (S < Out.SMin() || S > Out.SMax() || !Way(S, Dir)) continue;
+			RailStop St;
+			St.S = S;
+			St.Dir = Dir;
+			St.Kind = EStop::Ring;
+			// (what it waits for: the ring just before it joins, upstream: traffic coming round)
+			St.X = Join.X;
+			St.Z = Join.Z;
+			St.Clear = Rg.Mini ? 4.0 : 6.0;
+			St.Junction = JunctionKey(Join.X, Join.Z, 11u + uint32_t(Ri));
+			Out.Stops.push_back(St);
+		}
+	}
+
+	// 3. The junctions (three roads or more, not a roundabout's, not lit): give way from a lesser road onto the through
+	// road, and turning right off it across the oncoming lane.
+	for (const RidePlan::JunctionPlace& J : Plan.JunctionPlaces)
+	{
+		if (J.Roads < 3 || J.Ring >= 0 || J.Kind == RidePlan::EJunction::Ring || J.Kind == RidePlan::EJunction::Mini) continue;
+		if (!InBox(J.At, 30.0) || Lit(J.At) || J.Arms.size() < 3) continue;
+		const double Reach = std::max(15.0, J.Span * 0.5 + 10.0);
+		// (the through road's half width, for the give-way line)
+		double MajorHalf = 0.0;
+		bool AnyThrough = false;
+		for (const RidePlan::JunctionArm& A : J.Arms)
+		{
+			if (!A.Through || A.Edge < 0) continue;
+			AnyThrough = true;
+			const std::vector<RoadPoint>& Pts = Plan.RoadOf(A.Edge + 1);
+			if (!Pts.empty())
+				MajorHalf = std::max(MajorHalf, Pts.front().At.DistanceTo(J.At) < Pts.back().At.DistanceTo(J.At) ? Pts.front().Half : Pts.back().Half);
+		}
+		const uint32_t Key = JunctionKey(J.At.X, J.At.Z, 3u);
+		for (const double Sc : Passes(Out, J.At.X, J.At.Z, std::max(8.0, J.Span * 0.5 + 4.0)))
+		{
+			for (const int Dir : {1, -1})
+			{
+				const double Sin = Sc - Dir * Reach, Sout = Sc + Dir * Reach;
+				if (Sin < Out.SMin() || Sin > Out.SMax() || Sout < Out.SMin() || Sout > Out.SMax() || !Way(Sc, Dir)) continue;
+				const Rail::Sample Pi = Out.At(Sin), Po = Out.At(Sout);
+				const P2 Ain = Unit(P2(Pi.X - J.At.X, Pi.Z - J.At.Z)), Aout = Unit(P2(Po.X - J.At.X, Po.Z - J.At.Z));
+				int ArmIn = -1, ArmOut = -1;
+				double BestIn = 0.5, BestOut = 0.5;
+				for (size_t K = 0; K < J.Arms.size(); ++K)
+				{
+					const P2& Aw = J.Arms[K].Away;
+					const double Ci = Aw.X * Ain.X + Aw.Z * Ain.Z, Co = Aw.X * Aout.X + Aw.Z * Aout.Z;
+					if (Ci > BestIn) { BestIn = Ci; ArmIn = int(K); }
+					if (Co > BestOut) { BestOut = Co; ArmOut = int(K); }
+				}
+				if (ArmIn < 0 || ArmOut < 0 || ArmIn == ArmOut) continue;
+				const bool InThrough = J.Arms[size_t(ArmIn)].Through, OutThrough = J.Arms[size_t(ArmOut)].Through;
+				RailStop St;
+				St.Dir = Dir;
+				St.X = J.At.X;
+				St.Z = J.At.Z;
+				St.Clear = std::max(5.0, J.Span * 0.5 + 3.0) + MajorHalf * 0.5;
+				St.Junction = Key;
+				if (!InThrough || !AnyThrough)
+				{
+					// From a lesser road (or one where none is greater): its give-way line at the through road's edge.
+					const double S = BackTo(Out, Sc, Dir, J.At.X, J.At.Z, std::max(MajorHalf, Out.At(Sc).Half) + 2.0);
+					if (std::isnan(S)) continue;
+					St.S = S;
+					St.Kind = EStop::GiveWay;
+				}
+				else if (!OutThrough)
+				{
+					// Off the through road: across the oncoming lane when it turns to the far side (right in Britain).
+					const P2 Go(-Ain.X, -Ain.Z);
+					const double Cross = Go.X * Aout.Z - Go.Z * Aout.X;   // (+ a right turn: x east, z south)
+					const bool Far = Out.KeepLeft ? Cross > 0.3 : Cross < -0.3;
+					if (!Far) continue;
+					const double S = BackTo(Out, Sc, Dir, J.At.X, J.At.Z, 1.5);
+					if (std::isnan(S)) continue;
+					St.S = S;
+					St.Kind = EStop::TurnAcross;
+				}
+				else
+					continue;
+				Out.Stops.push_back(St);
+			}
+		}
+	}
+	std::sort(Out.Stops.begin(), Out.Stops.end(), [](const RailStop& A, const RailStop& B) { return A.S < B.S; });
 }
 
 bool Build(const RidePlan& Plan, const std::vector<Part>& Parts, Rail& Out)
@@ -239,6 +543,7 @@ bool Build(const RidePlan& Plan, const std::vector<Part>& Parts, Rail& Out)
 		}
 	}
 	Out.Measure(0.0);
+	AddStops(Plan, Out);
 	return Out.Valid();
 }
 } // namespace RoadsBits
@@ -267,8 +572,30 @@ bool RailFor(const RidePlan& Plan, double X, double Z, Rail& Out)
 	std::unordered_set<int> Used{Hit.Which};
 	const int NodeFront = NodeNear(G, Sd->Edge, Pts.front().At), NodeBack = G.OtherEnd(Sd->Edge, NodeFront);
 	std::vector<Part> Ahead, Behind;
-	CarryOn(Plan, Ride, NodeBack, Unit(Pts.back().At - Pts[Pts.size() - 2].At), Hit.Which, ReachM, Used, Ahead);
-	CarryOn(Plan, Ride, NodeFront, Unit(Pts.front().At - Pts[1].At), Hit.Which, ReachM, Used, Behind);
+	bool EndAhead = false, EndBehind = false;
+	P2 AtAhead, AtBehind;
+	CarryOn(Plan, Ride, NodeBack, Unit(Pts.back().At - Pts[Pts.size() - 2].At), Hit.Which, ReachM, Used, Ahead, EndAhead, AtAhead);
+	CarryOn(Plan, Ride, NodeFront, Unit(Pts.front().At - Pts[1].At), Hit.Which, ReachM, Used, Behind, EndBehind, AtBehind);
+	// (short of a junction it may not turn at)
+	Part Mine;
+	Mine.Which = Hit.Which;
+	Mine.From = 0;
+	Mine.To = int(Pts.size()) - 1;
+	if (EndAhead)
+	{
+		if (!Ahead.empty()) TrimPart(Plan, Ahead.back(), AtAhead);
+		else TrimPart(Plan, Mine, AtAhead);
+	}
+	if (EndBehind)
+	{
+		if (!Behind.empty()) TrimPart(Plan, Behind.back(), AtBehind);
+		else
+		{
+			std::swap(Mine.From, Mine.To);
+			TrimPart(Plan, Mine, AtBehind);
+			std::swap(Mine.From, Mine.To);
+		}
+	}
 	// (behind, outward from the road: turned round to run towards it)
 	for (auto It = Behind.rbegin(); It != Behind.rend(); ++It)
 	{
@@ -277,13 +604,75 @@ bool RailFor(const RidePlan& Plan, double X, double Z, Rail& Out)
 		P.Rev = !P.Rev;
 		Parts.push_back(P);
 	}
-	Part Mine;
-	Mine.Which = Hit.Which;
-	Mine.From = 0;
-	Mine.To = int(Pts.size()) - 1;
 	Parts.push_back(Mine);
 	Parts.insert(Parts.end(), Ahead.begin(), Ahead.end());
 	return Build(Plan, Parts, Out);
+}
+
+void FeedersFor(const RidePlan& Plan, const Rail& On, double S, double Along, int Most, const std::vector<std::string>& Have, std::vector<Rail>& Out)
+{
+	Out.clear();
+	if (!On.Valid() || Most <= 0) return;
+	// The junctions along it within Along of S, nearest first.
+	struct Cand { double From; const RidePlan::JunctionPlace* J; double Sc; };
+	std::vector<Cand> Cands;
+	const double Lo = std::max(On.SMin(), S - Along), Hi = std::min(On.SMax(), S + Along);
+	const size_t I0 = On.Below(Lo), I1 = std::min(On.Pts.size() - 1, On.Below(Hi) + 1);
+	double X0 = 1e18, Z0 = 1e18, X1 = -1e18, Z1 = -1e18;
+	for (size_t I = I0; I <= I1; ++I)
+	{
+		X0 = std::min(X0, On.Pts[I].X);
+		Z0 = std::min(Z0, On.Pts[I].Z);
+		X1 = std::max(X1, On.Pts[I].X);
+		Z1 = std::max(Z1, On.Pts[I].Z);
+	}
+	for (const RidePlan::JunctionPlace& J : Plan.JunctionPlaces)
+	{
+		if (J.Roads < 3 || J.At.X < X0 - 40.0 || J.At.X > X1 + 40.0 || J.At.Z < Z0 - 40.0 || J.At.Z > Z1 + 40.0) continue;
+		double Best = 1e18, BestS = 0.0;
+		for (size_t I = I0; I <= I1; I += 2)
+		{
+			const double D = std::hypot(On.Pts[I].X - J.At.X, On.Pts[I].Z - J.At.Z);
+			if (D < Best)
+			{
+				Best = D;
+				BestS = On.Pts[I].S;
+			}
+		}
+		if (Best < std::max(10.0, J.Span * 0.5 + 6.0)) Cands.push_back({std::fabs(BestS - S), &J, BestS});
+	}
+	std::sort(Cands.begin(), Cands.end(), [](const Cand& A, const Cand& B) { return A.From < B.From; });
+	std::vector<std::string> Keys = Have;
+	for (const Cand& C : Cands)
+	{
+		for (const RidePlan::JunctionArm& A : C.J->Arms)
+		{
+			if (int(Out.size()) >= Most) return;
+			if (A.Edge < 0) continue;
+			// (an arm the rail itself runs along is no side road)
+			const P2 Probe = C.J->At + A.Away * 25.0;
+			double Ps = 0.0, Pl = 0.0;
+			if (On.Project(Probe.X, Probe.Z, 6.0, Ps, Pl, C.Sc, 60.0)) continue;
+			const std::vector<RoadPoint>& Pts = Plan.RoadOf(A.Edge + 1);
+			if (Pts.size() < 4) continue;
+			const bool Front = Pts.front().At.DistanceTo(C.J->At) <= Pts.back().At.DistanceTo(C.J->At);
+			// 40 m up it (or its middle, a short one)
+			const double Len = std::fabs(Pts.back().Along - Pts.front().Along);
+			const double Want = std::min(40.0, Len * 0.5);
+			size_t K = Front ? 0 : Pts.size() - 1;
+			while (Front ? K + 1 < Pts.size() : K > 0)
+			{
+				if (std::fabs(Pts[K].Along - (Front ? Pts.front().Along : Pts.back().Along)) >= Want) break;
+				K = Front ? K + 1 : K - 1;
+			}
+			Rail Made;
+			if (!RailFor(Plan, Pts[K].At.X, Pts[K].At.Z, Made)) continue;
+			if (std::find(Keys.begin(), Keys.end(), Made.Key) != Keys.end()) continue;
+			Keys.push_back(Made.Key);
+			Made.Feeder = true;
+			Out.push_back(std::move(Made));
+		}
+	}
 }
 
 bool RailFromKey(const RidePlan& Plan, const std::string& Key, Rail& Out)
