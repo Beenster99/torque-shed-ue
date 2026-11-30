@@ -128,9 +128,10 @@ struct Vehicle
 	bool Out = false;         // out of its lane overtaking: those behind it in its lane don't follow it
 	bool Scripted = false;    // taken over (Take): not driven or removed by the stream
 	uint8_t Aux = 0;          // a small number passed through co-op as it is (a biker's gesture, a beacon)
+	uint32_t Group = 0;       // bikers riding together share one (the first's id), 0 alone
 	// (the stream's own)
 	double Bend = 1e9, BendT = 0.0, Climb = 1e9, Stopped = 0.0, LastV = 0.0, Accel = 0.0, Target = NaN;
-	double ShiftWant = 0.0;
+	double ShiftWant = 0.0, EndT = 0.0, ToEnd = 1e9;
 	bool Overtaking = false;
 };
 
@@ -157,6 +158,7 @@ struct Rider
 	double X = 0.0, Y = 0.0, Z = 0.0;
 	double Vx = 0.0, Vz = 0.0;   // m/s
 	bool Ghost = false;          // passing through (respawning): ignored
+	bool Gesture = false;        // nodding or waving now (AI bikers nod back)
 };
 
 // ------------------------------------------------------------------------------------------------- brains (bikers)
@@ -175,6 +177,8 @@ struct Near
 	bool Player = false;   // a rider (RiderId says which; Kind Biker, Length 2.2)
 	int RiderId = -1;
 	bool Out = false;      // overtaking
+	uint32_t Group = 0;    // a biker's group (Vehicle::Group)
+	bool Gesture = false;  // a rider nodding or waving now
 };
 struct BrainIn
 {
@@ -307,7 +311,7 @@ private:
 
 	struct Focus { int Rail = 0; double S = 0.0; double Busy = 0.0; };
 	std::vector<Focus> Foci;   // each group of riders, on its rail
-	struct Block { int Rail = 0; double S = 0.0; int Dir = 0; double Half = 1.1; double V = 0.0; int RiderId = -1; double Left = 0.0; };
+	struct Block { int Rail = 0; double S = 0.0; int Dir = 0; double Half = 1.1; double V = 0.0; int RiderId = -1; double Left = 0.0; bool Gesture = false; };
 	std::vector<Block> Blocks;   // riders in the lanes
 
 	double Rand(double A, double B);
@@ -322,6 +326,8 @@ private:
 	bool SeenAt(const Rail& R, double S, int Dir, EKind K) const;
 	bool SpawnOne();
 	bool ClearAt(int RailId, double S, int Dir, double Gap) const;
+	// How far ahead (m) of S going Dir the rail turns one way against it (or ends), up to Look; Look+1 if not.
+	double AgainstAhead(const Rail& R, double S, int Dir, double Look) const;
 	void Drive(Vehicle& V, double Dt);
 	void DriveBrain(Vehicle& V, double Dt);
 	void Follow(const Vehicle& V, double OtherS, double OtherHalf, double Half, double OtherV, double& Hold) const;
