@@ -6,7 +6,9 @@
 // fed the host's snapshots shows the same vehicles in the same places.
 #include "TrafficCore.h"
 
+#include <algorithm>
 #include <cmath>
+#include <random>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -278,6 +280,85 @@ int main()
 		}
 		std::printf("co-op: worst gap between host and client %.2f m, %d vs %d vehicles\n", Worst, int(Host.T.Vehicles().size()), int(Client.Vehicles().size()));
 		Expect(Worst < 3.0, "co-op: the client's vehicles within 3 m of the host's");
+	}
+	// --- [stage 4] a crossroads: a through road east-west, a lesser road north-south giving way (then with lights) ---
+	for (int Lights = 0; Lights < 2; ++Lights)
+	{
+		Stream T;
+		T.SeedRng = 5;
+		T.Set.On = true;
+		T.Set.Force = 20;
+		auto Straight = [](bool AlongX, bool Feeder) {
+			Rail R;
+			R.Feeder = Feeder;
+			for (double D = -1500.0; D <= 1500.0; D += 4.0)
+			{
+				RailPoint P;
+				P.X = AlongX ? D : 0.0;
+				P.Z = AlongX ? 0.0 : D;
+				P.Half = 3.5;
+				P.Limit = 13.4;
+				P.Busy = 1.0;
+				P.Junction = std::fabs(D) < 15.0;
+				R.Pts.push_back(P);
+			}
+			R.Measure(-1500.0);
+			return R;
+		};
+		Rail Main = Straight(true, false), Cross = Straight(false, true);
+		for (const int Dir : {1, -1})
+		{
+			RailStop St;
+			St.Dir = Dir;
+			St.X = 0.0;
+			St.Z = 0.0;
+			St.Junction = 99;
+			St.Clear = 6.0;
+			St.Kind = Lights ? EStop::Lights : EStop::GiveWay;
+			St.S = -Dir * 6.0;
+			St.Start = 0.0;
+			Cross.Stops.push_back(St);
+			if (Lights)
+			{
+				St.Start = SignalCycle * 0.5;
+				Main.Stops.push_back(St);
+			}
+		}
+		std::sort(Cross.Stops.begin(), Cross.Stops.end(), [](const RailStop& A, const RailStop& B) { return A.S < B.S; });
+		std::sort(Main.Stops.begin(), Main.Stops.end(), [](const RailStop& A, const RailStop& B) { return A.S < B.S; });
+		const int MainId = T.AddRail(std::move(Main)).Id, CrossId = T.AddRail(std::move(Cross)).Id;
+		std::vector<Rider> Riders(1);
+		Riders[0].Id = 1;
+		Riders[0].X = 40.0;
+		Riders[0].Z = 40.0;
+		T.SetRiderRail(1, MainId);
+		double Clock = 0.0, NextMain = 0.0, NextCross = 0.0;
+		int Made = 0;
+		std::mt19937 Gaps(3);
+		for (double Tm = 0.0; Tm < 900.0; Tm += 1.0 / 30.0)
+		{
+			// (a busy through road, a vehicle each way every 6 to 20 s; the lesser road one every 10 to 30 s)
+			if (Tm >= NextMain)
+			{
+				NextMain = Tm + std::uniform_real_distribution<double>(6.0, 20.0)(Gaps);
+				for (const int Dir : {1, -1}) Made += T.SpawnAt(EKind::Hatchback, MainId, -Dir * 400.0, Dir) != 0;
+			}
+			if (Tm >= NextCross)
+			{
+				NextCross = Tm + std::uniform_real_distribution<double>(10.0, 30.0)(Gaps);
+				for (const int Dir : {1, -1}) Made += T.SpawnAt(EKind::Hatchback, CrossId, -Dir * 400.0, Dir) != 0;
+			}
+			Clock += 1.0 / 30.0;
+			T.Set.Clock = Clock;
+			T.Step(1.0 / 30.0, Riders);
+		}
+		const Stream::Check& C = T.Checks;
+		std::printf("crossroads (%s): %d made, gave way %d, stopped at red %d, over on red %d, crashes %d, overlaps %d, longest wait %.0f s\n", Lights ? "lights" : "give way",
+			Made, C.GaveWay, C.StoppedAtRed, C.RanRed, C.Collisions, C.Overlaps, C.LongestWait);
+		Expect(C.Collisions == 0 && C.Overlaps == 0, std::string("crossroads (") + (Lights ? "lights" : "give way") + "): no crashes");
+		Expect(Made > 150, "crossroads: traffic both ways on both roads");
+		if (Lights) Expect(C.StoppedAtRed > 10 && C.RanRed == 0 && C.LongestWait < 40.0, "crossroads: stops at red, never runs one, waits under a cycle");
+		else Expect(C.GaveWay > 10 && C.LongestWait < 60.0, "crossroads: the lesser road gives way, and gets out");
 	}
 	std::printf("%s (%d failed)\n", Fails ? "FAILED" : "ALL PASSED", Fails);
 	return Fails ? 1 : 0;

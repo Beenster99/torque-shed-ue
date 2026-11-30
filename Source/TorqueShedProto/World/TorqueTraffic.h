@@ -76,6 +76,7 @@ public:
 	static constexpr int32 Beams = 3;
 	static constexpr double SendEvery = 0.2;     // the host's snapshots, s
 	static constexpr double BudgetMs = 15.5;     // the frame governor's budget (a 60 fps floor with some room)
+	static constexpr int32 FeedersMost = 8;      // [stage 4] side roads' rails kept round the riders
 
 	// (replicated: the host's rails and its latest snapshot of the vehicles)
 	UPROPERTY(Replicated) TArray<FTorqueTrafficRail> RailKeys;
@@ -98,6 +99,7 @@ private:
 	void Govern(float Dt);
 	void BumpCheck(const std::vector<TorqueTraffic::Rider>& Riders);
 	FVector Eye() const;
+	double ClockNow() const;
 
 	// Drawing: one instanced mesh per (model, shadowed).
 	UPROPERTY(Transient) TMap<int32, TObjectPtr<UInstancedStaticMeshComponent>> Parts;   // (mesh index x 2 + 1 when shadowed)

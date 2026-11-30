@@ -6,6 +6,7 @@
 #include "TrafficRoads.h"
 #include "WorldRide.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -37,14 +38,58 @@ int TrafficRide(const RidePlan& Plan)
 	}
 	std::printf("traffic: the ride's rail %.1f km, %d points (%d one way, %d in junctions, %d built up)\n", (R.SMax() - R.SMin()) / 1000.0, int(R.Pts.size()), OneWay,
 		Junction, Busy);
+	// [stage 4] its stops
+	int Kinds[4] = {0, 0, 0, 0};
+	for (const RailStop& St : R.Stops) ++Kinds[int(St.Kind)];
+	std::printf("traffic: the ride's rail's stops: %d give way, %d lights, %d roundabout entries, %d right turns across\n", Kinds[0], Kinds[1], Kinds[2], Kinds[3]);
+	int Notes = 0;
+	T.Checks.Note = [&](const char* What, const Vehicle& A, const Vehicle& B) {
+		if (++Notes > 12) return;
+		const VehicleView Va = T.ViewOf(A), Vb = T.ViewOf(B);
+		const Rail* Ra = T.RailOf(A.Rail);
+		const Rail* Rb = T.RailOf(B.Rail);
+		std::printf("traffic:   %s: %u %s rail %d%s S %.0f dir %d v %.1f pend %u at (%.1f, %.1f) | %u %s rail %d%s S %.0f dir %d v %.1f pend %u at (%.1f, %.1f)\n", What,
+			A.Id, KindName(A.Kind), A.Rail, Ra && Ra->Feeder ? "f" : "", A.S, A.Dir, A.V, A.Pending, Va.X, Va.Z, B.Id, KindName(B.Kind), B.Rail, Rb && Rb->Feeder ? "f" : "", B.S,
+			B.Dir, B.V, B.Pending, Vb.X, Vb.Z);
+	};
 	std::vector<Rider> Riders(1);
 	Riders[0].Id = 1;
 	T.SetRiderRail(1, RoadId);
 	double S = R.SMin() + 5.0, Tm = 0.0, MostOut = 0.0, SumOut = 0.0;
-	int Steps = 0;
+	int Steps = 0, FeedersMade = 0, OnFeeders = 0, FeederStops = 0;
+	double FedAt = -1e9, FeedMs = 0.0;
 	const double Dt = 0.1;
 	while (S < R.SMax() - 5.0)
 	{
+		// [stage 4] the side roads' rails round the rider, as the game keeps them (every 200 m ridden)
+		if (std::fabs(S - FedAt) > 200.0)
+		{
+			FedAt = S;
+			std::vector<std::string> Have;
+			for (const auto& Ra : T.Rails()) Have.push_back(Ra->Key);
+			std::vector<Rail> Made;
+			const auto T0 = std::chrono::steady_clock::now();
+			FeedersFor(Plan, R, S, 800.0, 6, Have, Made);
+			FeedMs = std::max(FeedMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - T0).count());
+			for (Rail& F : Made)
+			{
+				FeederStops += int(F.Stops.size());
+				T.AddRail(std::move(F));
+				++FeedersMade;
+			}
+			// (let go: feeders nobody is near and nothing is on)
+			std::vector<int> Gone;
+			for (const auto& Ra : T.Rails())
+			{
+				if (!Ra->Feeder) continue;
+				bool Used = false;
+				for (const Vehicle& V : T.Vehicles()) Used = Used || V.Rail == Ra->Id;
+				double Ps = 0.0, Pl = 0.0;
+				if (!Used && !Ra->Project(Riders[0].X, Riders[0].Z, 1500.0, Ps, Pl)) Gone.push_back(Ra->Id);
+			}
+			for (int Id : Gone) T.RemoveRail(Id);
+		}
+		T.Set.Clock = Tm;
 		// The rider: at the limit or the bend's speed (a bike's 5 m/s^2 sideways), in its lane.
 		const Rail::Sample At = R.At(S);
 		const double V = std::min(At.Limit, std::sqrt(5.0 / std::max(std::fabs(R.Curvature(S)), 0.0005)));
@@ -58,6 +103,8 @@ int TrafficRide(const RidePlan& Plan)
 		T.Step(Dt, Riders);
 		Tm += Dt;
 		MostOut = std::max(MostOut, double(T.Vehicles().size()));
+		for (const Vehicle& Ve : T.Vehicles())
+			if (const Rail* Vr = T.RailOf(Ve.Rail)) OnFeeders += Vr->Feeder ? 1 : 0;
 		SumOut += double(T.Vehicles().size());
 		++Steps;
 	}
@@ -65,6 +112,10 @@ int TrafficRide(const RidePlan& Plan)
 	std::printf("traffic: ridden in %.0f min, %.1f vehicles out on average, %d at most; off lane %d, overlaps %d (worst %.2f m), wrong way %d, removed in view %d\n",
 		Tm / 60.0, SumOut / std::max(Steps, 1), int(MostOut), C.OffLane, C.Overlaps, C.WorstOverlap, C.WrongWay, C.RemovedInView);
 	int Fails = (C.OffLane > 0) + (C.Overlaps > 0) + (C.WrongWay > 0) + (C.RemovedInView > 0) + (MostOut < 1.0);
+	std::printf("traffic: junctions: %d side roads' rails made (slowest %.1f ms, %d stops on them), %.1f%% of vehicle time on them; gave way %d times, stopped at red %d, "
+		"went over on red %d, crashes between rails %d, longest wait %.0f s\n", FeedersMade, FeedMs, FeederStops, 100.0 * OnFeeders / std::max(1.0, SumOut), C.GaveWay,
+		C.StoppedAtRed, C.RanRed, C.Collisions, C.LongestWait);
+	Fails += (C.RanRed > 0) + (C.Collisions > 0) + (C.LongestWait > 120.0);
 	// Rails for riders roaming off the ride: the middle of some of the roads beside it.
 	int Made = 0, Tried = 0;
 	double Longest = 0.0;
