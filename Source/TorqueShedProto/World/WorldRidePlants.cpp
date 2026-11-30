@@ -408,7 +408,7 @@ void RidePlan::PlantsTile(double X0, double Z0, double Size, int Cells, const Ri
 		});
 
 		// [road edges, Nov 30] (beenster on 176: "maybe add some grass plants to help blur the line") The verge's fringe:
-		// small cut tufts right along the tarmac's edge, from a hand's breadth over it to 0.45 m out, where the clumps
+		// small cut tufts right along the tarmac's edge, rooted from 4 cm off it to 0.5 m out, where the clumps
 		// below and the mats above leave a bare band. Laid walking each road's own edge (a few candidates a metre a
 		// side, so it costs next to nothing to place), in loose runs along it (a few metres of tufts, then a gap, by a
 		// slow noise), thinner further out where the clumps take over. None on a bridge or in a tunnel, a town street
@@ -449,7 +449,7 @@ void RidePlan::PlantsTile(double X0, double Z0, double Size, int Cells, const Ri
 							const double Along = (double(St) + H4) * FringeStep;
 							const double T = std::clamp((Along - P.Along) / std::fmax(1e-6, Q.Along - P.Along), 0.0, 1.0);
 							const double Half = P.Half + (Q.Half - P.Half) * T;
-							const double Lean = -0.08 + 0.53 * H2 * H2;   // (more of them near the tarmac than out)
+							const double Lean = 0.04 + 0.45 * H2 * H2;   // (more of them near the tarmac than out; rooted off it, their blades reaching over)
 							const double X = P.At.X + (Q.At.X - P.At.X) * T + Side * Dz * (Half + Lean), Z = P.At.Z + (Q.At.Z - P.At.Z) * T - Side * Dx * (Half + Lean);
 							if (X < X0 || X >= X0 + Size || Z < Z0 || Z >= Z0 + Size) continue;
 							bool AtJunction = false;
@@ -461,11 +461,11 @@ void RidePlan::PlantsTile(double X0, double Z0, double Size, int Cells, const Ri
 							const Here H = Look(X, Z);
 							if (!H.Ok || H.Cover == CForest) continue;
 							if (H.Cover == CCrop && H3 > 0.7 * Smooth(0.36, 0.6, Run)) continue;
-							// (not on another road's tarmac: where two roads meet, this edge runs into the other)
+							// (rooted on no road's tarmac: this one's, nor another's where two roads meet; their blades reach over it)
 							NearOpts Opts;
 							NearHit Hit;
-							if (NearestOf(X, Z, Opts, Hit) && Hit.Dist - Hit.Half < -0.1) continue;
-							const double Scale = Lean < 0.05 ? 0.3 + 0.2 * H3 : 0.36 + 0.3 * H3;   // (the ones over the tarmac's lip the smallest)
+							if (!std::isnan(RoadHeight(X, Z)) || (NearestOf(X, Z, Opts, Hit) && Hit.Dist - Hit.Half < 0.02)) continue;
+							const double Scale = Lean < 0.1 ? 0.3 + 0.2 * H3 : 0.36 + 0.3 * H3;   // (the ones over the tarmac's lip the smallest)
 							Put(H2 < 0.5 ? TuftA : TuftB, X, Z, H4 * Pi2, Scale, 0.015, false, 0.0, 0.0, false);
 						}
 				}
