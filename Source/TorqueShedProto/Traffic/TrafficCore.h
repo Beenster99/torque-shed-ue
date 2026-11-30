@@ -79,8 +79,9 @@ struct RailPoint
 // a greater road, a traffic light (the world's own cycle, so a car stops on the red the rider sees), a roundabout's
 // entry (giving way to the ring), or the middle of a junction where it turns right off the through road across the
 // oncoming lane. Vehicles on the through road never stop.
-enum class EStop : uint8_t { GiveWay, Lights, Ring, TurnAcross, Signal, Crossing };   // (Signal: no stop, it only indicates: a left turn off the
-                                                                                     // through road; Crossing: a level crossing, Junction its key)
+enum class EStop : uint8_t { GiveWay, Lights, Ring, TurnAcross, Signal, Crossing, Bus };   // (Bus: [stage 7] a bus stop, only buses call   // (Signal: no stop, it only indicates: a left turn off the
+                                                                                     // through road; Crossing: a level crossing, Junction its key;
+                                                                                     // Bus: on the kerb side of the way it is for)
 struct RailStop
 {
 	double S = 0.0;            // the stop line along the rail (the vehicle's front stops at it)
@@ -161,6 +162,7 @@ struct Vehicle
 	double WaitT = 0.0, ClearedS = NaN, IndUntil = NaN;
 	bool Pulled = false;   // [stage 7] pulled over (single track) to let one by
 	uint32_t YieldTo = 0;  // [stage 7] the one it is letting by (kept till it is past, so the two never swap)
+	double Dwell = NaN;    // [stage 7] a bus stood at a stop: seconds still to stand
 };
 
 // Where a vehicle is drawn: its middle on the road, its heading, how it leans (bikers), what it is doing.
@@ -328,6 +330,7 @@ public:
 		// [stage 7] two coming towards each other side by side with less than their widths between (single track);
 		// pulled over to let one by
 		int Squeezed = 0, PulledOver = 0;
+		int BusCalls = 0;   // [stage 7] buses that stood at a stop
 		double WorstSqueeze = 0.0;
 		double LongestWait = 0.0;
 		std::function<void(const char* What, const Vehicle& A, const Vehicle& B)> Note;   // (a test's: told of each one)
@@ -377,15 +380,18 @@ private:
 	void DriveBrain(Vehicle& V, double Dt);
 	// [stage 4] The most it may do now for the stops ahead (lights, give-ways, roundabouts): its state kept on V.
 	double Junctions(Vehicle& V, const Rail& R, double Dt);
+	double NextStop(Vehicle& V, const Rail& R, double Dt);
+	double StopsBeyond(const Vehicle& V, const Rail& R) const;
 	// [stage 7] Meeting one coming the other way (or a rider) where the road is too narrow to pass: one pulls over
 	// onto the verge and stops, the other creeps by hugging its own edge. Sets V.ShiftWant.
 	double Meet(Vehicle& V, const Rail& R);
 	bool Yields(const Vehicle& V, const Vehicle& O, double OS, const Rail& R) const;
 	bool Blocked(const Vehicle& V, const Rail& R, const RailStop& St) const;
 	// (each vehicle's place and heading this step, by its index in List: for the junctions and the other rails' traffic)
-	struct Place { double X = 0.0, Z = 0.0, Hx = 1.0, Hz = 0.0; };
+	struct Place { double X = 0.0, Z = 0.0, Hx = 1.0, Hz = 0.0, Y = 0.0; };
 	std::vector<Place> Places;
 	void PlaceAll();
+	bool PlaceAt(const Vehicle& V, double S, Place& P) const;   // (where V would be at S along its rail)
 	// Vehicles on other rails over the same road (a side road's rail carries on along the ride's road): followed too.
 	void FollowOthers(const Vehicle& V, const Rail& R, double Half, double& Hold) const;
 	void Follow(const Vehicle& V, double OtherS, double OtherHalf, double Half, double OtherV, double& Hold) const;

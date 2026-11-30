@@ -569,6 +569,37 @@ void AddStops(const RidePlan& Plan, Rail& Out)
 			}
 		}
 	}
+	// 4. [stage 7] Bus stops (the map's): on the kerb side of the way they are for (one on the road's line: both ways),
+	// the bus's front stopping just past the flag. None within 25 m of a junction's or a light's line.
+	const size_t Lines = Out.Stops.size();
+	for (const TorqueWorld::FeaturePoint& Fp : G.Scenery.Points)
+	{
+		if (Fp.Kind != "bus_stop" || !InBox(Fp.At, 20.0)) continue;
+		for (const double Sc : Passes(Out, Grid, Fp.At.X, Fp.At.Z, 18.0))
+		{
+			double S = 0.0, Left = 0.0;
+			if (!Out.Project(Fp.At.X, Fp.At.Z, 18.0, S, Left, Sc, 30.0)) continue;
+			const Rail::Sample At = Out.At(S);
+			if (At.Junction || std::fabs(Left) > At.Half + 10.0) continue;
+			for (const int Dir : {1, -1})
+			{
+				const bool KerbSide = std::fabs(Left) < 1.0 || ((Left > 0.0) == (Dir > 0)) == Out.KeepLeft;
+				const double Line = S + Dir * 4.0;
+				if (!KerbSide || Line < Out.SMin() + 30.0 || Line > Out.SMax() - 30.0 || !Way(Line, Dir)) continue;
+				bool Clear = true;
+				for (size_t K = 0; K < Lines && Clear; ++K)
+					Clear = std::fabs(Out.Stops[K].S - Line) > 25.0;
+				if (!Clear) continue;
+				RailStop St;
+				St.S = Line;
+				St.Dir = Dir;
+				St.Kind = EStop::Bus;
+				St.X = Fp.At.X;
+				St.Z = Fp.At.Z;
+				Out.Stops.push_back(St);
+			}
+		}
+	}
 	std::sort(Out.Stops.begin(), Out.Stops.end(), [](const RailStop& A, const RailStop& B) { return A.S < B.S; });
 }
 
