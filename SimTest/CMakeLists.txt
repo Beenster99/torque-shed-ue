@@ -329,6 +329,15 @@ else()
   target_compile_options(bird_test PRIVATE -Wall -Wextra -Wshadow -Werror=shadow -Wconversion -Wno-sign-conversion)
 endif()
 
+# [AI traffic] The traffic's core (Traffic/TrafficCore.h) on made-up roads: lanes, gaps, paces, the settings, the cap,
+# a biker's brain, co-op snapshots.
+set(TRAFFIC ${CMAKE_CURRENT_SOURCE_DIR}/../Source/TorqueShedProto/Traffic)
+add_executable(traffic_test traffic_test.cpp ${TRAFFIC}/TrafficCore.cpp)
+target_include_directories(traffic_test PRIVATE ${TRAFFIC})
+if(MSVC)
+  target_compile_options(traffic_test PRIVATE /W4)
+else()
+  target_compile_options(traffic_test PRIVATE -Wall -Wextra -Wshadow -Werror=shadow -Wconversion -Wno-sign-conversion)
 # [AI traffic, stage 6] The AI bikers' riding: overtaking, filtering, never riding with the player, nods and waves.
 set(TRAFFIC ${CMAKE_CURRENT_SOURCE_DIR}/../Source/TorqueShedProto/Traffic)
 add_executable(biker_test biker_test.cpp ${TRAFFIC}/BikerBrain.cpp)
