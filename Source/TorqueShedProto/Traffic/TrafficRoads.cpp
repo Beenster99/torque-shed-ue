@@ -1,7 +1,7 @@
 // [AI traffic] Rails from a ride's roads (TrafficRoads.h).
 #include "TrafficRoads.h"
 
-#include "WorldRide.h"
+#include "World/WorldRide.h"
 
 #include <algorithm>
 #include <cmath>
@@ -17,7 +17,8 @@ using TorqueWorld::P2;
 using TorqueWorld::RidePlan;
 using TorqueWorld::RoadPoint;
 
-namespace
+// (named, not anonymous: Unreal's unity builds put several .cpp files in one)
+namespace RoadsBits
 {
 constexpr double MphToMs = 0.44704;
 
@@ -240,7 +241,8 @@ bool Build(const RidePlan& Plan, const std::vector<Part>& Parts, Rail& Out)
 	Out.Measure(0.0);
 	return Out.Valid();
 }
-} // namespace
+} // namespace RoadsBits
+using namespace RoadsBits;
 
 bool RailFor(const RidePlan& Plan, double X, double Z, Rail& Out)
 {

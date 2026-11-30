@@ -216,6 +216,8 @@ struct Settings
 	double Hour = 12.0;         // the time of day (quiet at night)
 	int Cap = 1000;             // the frame governor's most vehicles (ATorqueTraffic lowers it under pressure)
 	int Force = -1;             // (a measurement: exactly this many round each rider group, -1 by the rules)
+	uint32_t Kinds = ~0u;       // the kinds that can be drawn here (bit per EKind): one without a model turns up as a car
+	                            // (or not at all, a biker: bikers come only with their brain set)
 };
 
 // ------------------------------------------------------------------------------------------------- the stream
