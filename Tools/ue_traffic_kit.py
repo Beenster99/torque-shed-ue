@@ -243,12 +243,31 @@ def traffic_kit(L):
                 except Exception as e:
                     unreal.log_warning("[Torque] traffic: hand-made LODs of %s not set (%s)" % (name, e))
             unreal.EditorAssetLibrary.save_loaded_asset(mesh)
+        # [round 177] The glTF importer nests each mesh (DEST/SM_X/StaticMeshes/SM_X); World/TorqueTraffic loads
+        # DEST/SM_X.SM_X, so each whole model (its LODs set) is copied up to that flat path.
+        flat = 0
+        for name, mesh in meshes.items():
+            if "_LOD" in name:
+                continue
+            src = mesh.get_path_name().split(".")[0]
+            path = DEST + "/" + name
+            if src == path:
+                flat += 1
+                continue
+            if unreal.EditorAssetLibrary.does_asset_exist(path):
+                unreal.EditorAssetLibrary.delete_asset(path)
+            copy = unreal.EditorAssetLibrary.duplicate_asset(src, path)
+            if copy is None:
+                unreal.log_warning("[Torque] traffic: couldn't copy %s to %s" % (src, path))
+                continue
+            unreal.EditorAssetLibrary.save_loaded_asset(copy)
+            flat += 1
         # (the importer's frame: traffic.json's (x, y, z) metres should be the mesh's (100x, -100y, 100z))
         first = sorted(n for n in meshes if n.startswith("SM_Traffic_") and "_LOD" not in n)
         frame = L.find_frame(meshes[first[0]], os.path.join(folder, first[0] + ".glb")) if first else None
         if frame and (frame[0] % 360 != 0 or frame[1] != 1 or abs(frame[2] - 1.0) > 1e-3):
             unreal.log_warning("[Torque] traffic: the importer's frame is %s, not the plain one World/TorqueTraffic expects" % (frame,))
-        return "traffic: %d meshes, frame %s" % (len(meshes), frame)
+        return "traffic: %d meshes, %d at %s/SM_*, frame %s" % (len(meshes), flat, DEST, frame)
     except Exception as e:
         unreal.log_warning("[Torque] traffic: not built (%s)" % e)
         return "traffic: not built (%s)" % e
