@@ -25,6 +25,7 @@
 #include "World/TorqueRideWorld.h"
 #include "World/TorqueForecourtGarage.h"
 #include "World/TorqueTrains.h"   // [trains]
+#include "World/TorqueTraffic.h"   // [AI traffic]
 #include "World/TorqueFerry.h"
 #include "World/TorqueLevelCrossing.h"
 #include "Shed/TorquePartsComputer.h"
@@ -1099,7 +1100,8 @@ void ATorqueBikePawn::GatherOtherBikes()
 		Contacts->SetBoxes(Boxes);
 	}
 	// [trains] A train near the bike: its contacts made for it (a rider who meets a train is knocked off).
-	if (bRealRide && Sim && !Contacts && ATorqueTrains::AnyNear(GetWorld(), Sim->Position.x, Sim->Position.z, 60.0))
+	if (bRealRide && Sim && !Contacts && (ATorqueTrains::AnyNear(GetWorld(), Sim->Position.x, Sim->Position.z, 60.0)
+		|| ATorqueTraffic::AnyNear(GetWorld(), Sim->Position.x, Sim->Position.z, 60.0)))   // [AI traffic] (and a vehicle)
 	{
 		Contacts = MakeUnique<ContactWorld>();
 		Sim->Contacts = Contacts.Get();
@@ -1115,6 +1117,7 @@ void ATorqueBikePawn::GatherOtherBikes()
 	}
 	Contacts->Capsules.clear();
 	if (bRealRide && Sim) ATorqueTrains::Capsules(GetWorld(), Sim->Position.x, Sim->Position.y, Sim->Position.z, Contacts->Capsules);   // [trains] the trains' vehicles, moving
+	if (bRealRide && Sim) ATorqueTraffic::Capsules(GetWorld(), Sim->Position.x, Sim->Position.y, Sim->Position.z, Contacts->Capsules);   // [AI traffic] the traffic, moving (and the bikers, hooked)
 	// [co-op] Riders pass through each other (beenster, build 135: no clashing); -TorqueRiderCollide
 	// puts the other bikes back as solid, for checking the contacts.
 	static const bool bCollide = FParse::Param(FCommandLine::Get(), TEXT("TorqueRiderCollide"));
@@ -4076,6 +4079,9 @@ void ATorqueBikePawn::ShowHead(bool bShow)
 	{
 		bHeadShown = bShow;
 		if (RiderHelmet) RiderHelmet->SetVisibility(bShow && bRiderShown, true);   // (its decal skins with it)
+		// [first person] The body goes from your own view with the head (the rig's body here; the
+		// MetaHuman's in ShowRiderAvatar).
+		if (RiderBody) RiderBody->SetOwnerNoSee(!bShow);
 		ShowRiderAvatar();
 		return;
 	}
@@ -4090,6 +4096,12 @@ void ATorqueBikePawn::ShowRiderAvatar()
 	if (RiderBody) RiderBody->SetVisibility(false);
 	// Hair stays hidden: the helmet's on.
 	RiderAvatar.SetShown(bRiderShown, bRiderShown && bHeadShown, false);
+	// [first person] Build 176, beenster: from the eyes you saw your own neck, collar and chest (the
+	// Trident's jacket, the adventure bike's T-shirt) in front of the dash, on every bike. With the
+	// head hidden (first person, the chin camera) the body and clothes go from your own view as well:
+	// only the bars, dash and mirrors are in front of you. The others still see you, and your shadow
+	// on the road keeps its rider.
+	RiderAvatar.SetBodyOwnerHidden(bRiderShown && !bHeadShown);
 }
 
 void ATorqueBikePawn::ShowNetWalker(bool bOn, const FVector& Feet, double Yaw, float Dt, bool bSat)

@@ -246,6 +246,7 @@ private:
 	double Seen[4] = {0, 0, 0, 0};
 	double Starting = 0.0, StoppedBrake = 0.0;
 	V3 BurnoutAt, FeetAt;
+	double ClutchKick = 0.0;   // engine N m from the flywheel as the clutch bites on high revs (a clutch-up)
 	double ShiftTimer = 0.0, SinceShift = 0.0, Traction = 1.0, ShiftFromRpm = 0.0, ThrottleEff = 0.0, ShiftLoad = 0.0;
 };
 } // namespace TorqueSim

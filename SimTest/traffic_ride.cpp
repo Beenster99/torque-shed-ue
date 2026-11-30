@@ -1,0 +1,160 @@
+// [AI traffic] WORLD_RIDE_TRAFFIC=1 (world_ride): the traffic run along the ride as the game runs it, a rider riding
+// the ride's road end to end at a brisk pace, with rails made from the ride's roads (Traffic/TrafficRoads.h). Prints
+// the stream's checks: none off its lane, overlapping another, the wrong way, or removed in view. Then rails made from
+// the roads beside the ride (a rider roaming off it), carried on through their junctions.
+#include "TrafficCore.h"
+#include "TrafficRoads.h"
+#include "WorldRide.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+using namespace TorqueWorld;
+
+int TrafficRide(const RidePlan& Plan)
+{
+	using namespace TorqueTraffic;
+	TorqueTraffic::Stream T;
+	T.SeedRng = 11;
+	if (const char* Sd = std::getenv("WORLD_RIDE_TRAFFIC_SEED")) T.SeedRng = uint32_t(std::atoi(Sd));   // [stage 8] soak runs
+	T.Set.On = true;
+	T.Set.Bikers = true;
+	if (const char* A = std::getenv("WORLD_RIDE_TRAFFIC_AMOUNT")) T.Set.Amount = std::atof(A);
+	Rail Road;
+	if (!RailFor(Plan, Plan.Road.front().At.X, Plan.Road.front().At.Z, Road))
+	{
+		std::printf("traffic: FAIL no rail at the start\n");
+		return 1;
+	}
+	const int RoadId = T.AddRail(Road).Id;
+	const Rail& R = *T.RailOf(RoadId);
+	int OneWay = 0, Junction = 0, Busy = 0;
+	for (const RailPoint& P : R.Pts)
+	{
+		OneWay += P.OneWay != 0;
+		Junction += P.Junction;
+		Busy += P.Busy > 0.5;
+	}
+	std::printf("traffic: the ride's rail %.1f km, %d points (%d one way, %d in junctions, %d built up)\n", (R.SMax() - R.SMin()) / 1000.0, int(R.Pts.size()), OneWay,
+		Junction, Busy);
+	// [stage 4] its stops
+	int Kinds[7] = {0, 0, 0, 0, 0, 0, 0}, Turns = 0;
+	for (const RailStop& St : R.Stops)
+	{
+		++Kinds[int(St.Kind)];
+		Turns += St.Turn != 0;
+	}
+	std::printf("traffic: the ride's rail's stops: %d give way, %d lights, %d roundabout entries, %d right turns across, %d left turns off (%d indicated), %d level crossing lines, %d bus stops\n",
+		Kinds[0], Kinds[1], Kinds[2], Kinds[3], Kinds[4], Turns, Kinds[5], Kinds[6]);
+	int Notes = 0;
+	T.Checks.Note = [&](const char* What, const Vehicle& A, const Vehicle& B) {
+		if (++Notes > 12) return;
+		const VehicleView Va = T.ViewOf(A), Vb = T.ViewOf(B);
+		const Rail* Ra = T.RailOf(A.Rail);
+		const Rail* Rb = T.RailOf(B.Rail);
+		std::printf("traffic:   %s: %u %s rail %d%s S %.0f dir %d v %.1f pend %u at (%.1f, %.1f) | %u %s rail %d%s S %.0f dir %d v %.1f pend %u at (%.1f, %.1f)\n", What,
+			A.Id, KindName(A.Kind), A.Rail, Ra && Ra->Feeder ? "f" : "", A.S, A.Dir, A.V, A.Pending, Va.X, Va.Z, B.Id, KindName(B.Kind), B.Rail, Rb && Rb->Feeder ? "f" : "", B.S,
+			B.Dir, B.V, B.Pending, Vb.X, Vb.Z);
+	};
+	std::vector<Rider> Riders(1);
+	Riders[0].Id = 1;
+	T.SetRiderRail(1, RoadId);
+	double S = R.SMin() + 5.0, Tm = 0.0, MostOut = 0.0, SumOut = 0.0;
+	std::vector<uint32_t> Buses;
+	int Steps = 0, FeedersMade = 0, OnFeeders = 0, FeederStops = 0, DualHalves = 0;
+	double FedAt = -1e9, FeedMs = 0.0;
+	const double Dt = 0.1;
+	while (S < R.SMax() - 5.0)
+	{
+		// [stage 4] the side roads' rails round the rider, as the game keeps them (every 200 m ridden)
+		if (std::fabs(S - FedAt) > 200.0)
+		{
+			FedAt = S;
+			std::vector<std::string> Have;
+			for (const auto& Ra : T.Rails()) Have.push_back(Ra->Key);
+			std::vector<Rail> Made;
+			const auto T0 = std::chrono::steady_clock::now();
+			FeedersFor(Plan, R, S, 800.0, 6, Have, Made);
+			FeedMs = std::max(FeedMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - T0).count());
+			for (Rail& F : Made)
+			{
+				int Ow = 0;
+				for (const RailPoint& P : F.Pts) Ow += P.OneWay != 0;
+				DualHalves += Ow * 2 > int(F.Pts.size()) ? 1 : 0;
+				FeederStops += int(F.Stops.size());
+				T.AddRail(std::move(F));
+				++FeedersMade;
+			}
+			// (let go: feeders nobody is near and nothing is on)
+			std::vector<int> Gone;
+			for (const auto& Ra : T.Rails())
+			{
+				if (!Ra->Feeder) continue;
+				bool Used = false;
+				for (const Vehicle& V : T.Vehicles()) Used = Used || V.Rail == Ra->Id;
+				double Ps = 0.0, Pl = 0.0;
+				if (!Used && !Ra->Project(Riders[0].X, Riders[0].Z, 1500.0, Ps, Pl)) Gone.push_back(Ra->Id);
+			}
+			for (int Id : Gone) T.RemoveRail(Id);
+		}
+		T.Set.Clock = Tm;
+		// The rider: at the limit or the bend's speed (a bike's 5 m/s^2 sideways), in its lane.
+		const Rail::Sample At = R.At(S);
+		const double V = std::min(At.Limit, std::sqrt(5.0 / std::max(std::fabs(R.Curvature(S)), 0.0005)));
+		S += V * Dt;
+		const double Left = (R.KeepLeft ? 1.0 : -1.0) * At.Half * 0.45;
+		Riders[0].X = At.X + At.Fz * Left;
+		Riders[0].Z = At.Z - At.Fx * Left;
+		Riders[0].Y = At.Y;
+		Riders[0].Vx = At.Fx * V;
+		Riders[0].Vz = At.Fz * V;
+		T.Step(Dt, Riders);
+		Tm += Dt;
+		MostOut = std::max(MostOut, double(T.Vehicles().size()));
+		for (const Vehicle& Ve : T.Vehicles())
+			if (const Rail* Vr = T.RailOf(Ve.Rail)) OnFeeders += Vr->Feeder ? 1 : 0;
+		SumOut += double(T.Vehicles().size());
+		for (const Vehicle& Ve : T.Vehicles())
+			if ((Ve.Kind == EKind::BusSingle || Ve.Kind == EKind::BusDouble) && std::find(Buses.begin(), Buses.end(), Ve.Id) == Buses.end()) Buses.push_back(Ve.Id);
+		++Steps;
+	}
+	const TorqueTraffic::Stream::Check& C = T.Checks;
+	std::printf("traffic: ridden in %.0f min, %.1f vehicles out on average, %d at most; off lane %d, overlaps %d (worst %.2f m), wrong way %d, removed in view %d\n",
+		Tm / 60.0, SumOut / std::max(Steps, 1), int(MostOut), C.OffLane, C.Overlaps, C.WorstOverlap, C.WrongWay, C.RemovedInView);
+	int Fails = (C.OffLane > 0) + (C.Overlaps > 0) + (C.WrongWay > 0) + (C.RemovedInView > 0) + (MostOut < 1.0);
+	std::printf("traffic: junctions: %d side roads' rails made (slowest %.1f ms, %d stops on them), %.1f%% of vehicle time on them; gave way %d times, stopped at red %d, "
+		"went over on red %d, crashes between rails %d, longest wait %.0f s\n", FeedersMade, FeedMs, FeederStops, 100.0 * OnFeeders / std::max(1.0, SumOut), C.GaveWay,
+		C.StoppedAtRed, C.RanRed, C.Collisions, C.LongestWait);
+	Fails += (C.RanRed > 0) + (C.Collisions > 0) + (C.LongestWait > 120.0);
+	std::printf("traffic: %d of the side roads' rails are mostly one way (a dual's other half, or one-way streets)\n", DualHalves);
+	std::printf("traffic: single track: pulled over %d times, squeezed %d steps (worst %.2f m short)\n", C.PulledOver, C.Squeezed, C.WorstSqueeze);
+	std::printf("traffic: towns: %d buses out, called at stops %d times\n", int(Buses.size()), C.BusCalls);
+	Fails += C.WorstSqueeze > 0.3;
+	// Rails for riders roaming off the ride: the middle of some of the roads beside it.
+	int Made = 0, Tried = 0;
+	double Longest = 0.0;
+	for (int Which : Plan.PlanSides())
+	{
+		const std::vector<RoadPoint>& Pts = Plan.RoadOf(Which);
+		if (Pts.size() < 10 || Tried >= 40) continue;
+		++Tried;
+		const RoadPoint& Mid = Pts[Pts.size() / 2];
+		Rail Side;
+		if (!RailFor(Plan, Mid.At.X, Mid.At.Z, Side)) continue;
+		++Made;
+		Longest = std::max(Longest, Side.SMax() - Side.SMin());
+		Rail Again;
+		if (!RailFromKey(Plan, Side.Key, Again) || Again.Pts.size() != Side.Pts.size())
+		{
+			std::printf("traffic: FAIL a side road's rail not made again from its key %s\n", Side.Key.c_str());
+			++Fails;
+		}
+	}
+	std::printf("traffic: %d of %d roads beside the ride made rails, the longest %.1f km\n", Made, Tried, Longest / 1000.0);
+	if (Tried > 0 && Made * 2 < Tried) ++Fails;
+	std::printf("traffic: %s\n", Fails ? "FAIL" : "PASS");
+	return Fails ? 1 : 0;
+}

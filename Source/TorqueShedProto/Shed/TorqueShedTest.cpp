@@ -32,6 +32,7 @@
 #include "TorqueBikePawn.h"
 #include "World/TorqueFerry.h"
 #include "World/TorqueTrains.h"   // [trains]
+#include "World/TorqueTraffic.h"   // [AI traffic]
 #include "World/TorqueRideWorld.h"
 #include "World/WorldRide.h"
 #include "World/WorldRoute.h"
@@ -834,6 +835,12 @@ bool UTorqueShedTest::RunStep(const FString& S)
 		if (Verb == TEXT("trains"))
 		{
 			Said(ATorqueTrains::Test(World, P.Num() > 1 ? P[1].ToLower() : FString(TEXT("where")), Bike));
+			return true;
+		}
+		// [AI traffic] traffic:status|check|near: how many out, wanted and the cap; the stream's checks; the nearest vehicle.
+		if (Verb == TEXT("traffic"))
+		{
+			Said(ATorqueTraffic::Test(World, P.Num() > 1 ? P[1].ToLower() : FString(TEXT("status")), Bike));
 			return true;
 		}
 		// [trains] crossings:next: our bike put on the road short of the level crossing that closes soonest.

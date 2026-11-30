@@ -507,6 +507,7 @@
    "surface": "paint_white",
    "tag": "paint_white",
    "ue": "paint_silver",
+   "paint": "body",
    "color": [
     0.78,
     0.78,

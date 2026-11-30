@@ -160,6 +160,12 @@ void FTorqueSettings::Load()
 	GConfig->GetBool(Section, TEXT("OpenRouter"), bOpenRouter, Ini);
 	GConfig->GetBool(Section, TEXT("RideAwards"), bRideAwards, Ini);   // [ride awards]
 	GConfig->GetBool(Section, TEXT("Trains"), bTrains, Ini);   // [trains]
+	GConfig->GetBool(Section, TEXT("Traffic"), bTraffic, Ini);   // [AI traffic]
+	GConfig->GetBool(Section, TEXT("AiBikers"), bAiBikers, Ini);
+	GConfig->GetFloat(Section, TEXT("TrafficAmount"), TrafficAmount, Ini);
+	GConfig->GetFloat(Section, TEXT("TrafficSpeed"), TrafficSpeed, Ini);
+	TrafficAmount = FMath::Clamp(TrafficAmount, 0.0f, 1.0f);
+	TrafficSpeed = FMath::Clamp(TrafficSpeed, 0.0f, 1.0f);
 	GConfig->GetFloat(Section, TEXT("MouseLook"), MouseLook, Ini);
 	MouseLook = FMath::Clamp(MouseLook, 0.1f, 10.0f);
 	GConfig->GetFloat(Section, TEXT("PadLook"), PadLook, Ini);
@@ -305,6 +311,10 @@ void FTorqueSettings::Save()
 	GConfig->SetBool(Section, TEXT("OpenRouter"), bOpenRouter, Ini);
 	GConfig->SetBool(Section, TEXT("RideAwards"), bRideAwards, Ini);   // [ride awards]
 	GConfig->SetBool(Section, TEXT("Trains"), bTrains, Ini);   // [trains]
+	GConfig->SetBool(Section, TEXT("Traffic"), bTraffic, Ini);   // [AI traffic]
+	GConfig->SetBool(Section, TEXT("AiBikers"), bAiBikers, Ini);
+	GConfig->SetFloat(Section, TEXT("TrafficAmount"), TrafficAmount, Ini);
+	GConfig->SetFloat(Section, TEXT("TrafficSpeed"), TrafficSpeed, Ini);
 	GConfig->SetFloat(Section, TEXT("MouseLook"), MouseLook, Ini);
 	GConfig->SetFloat(Section, TEXT("PadLook"), PadLook, Ini);
 	GConfig->SetBool(Section, TEXT("InvertLook"), bInvertLook, Ini);
