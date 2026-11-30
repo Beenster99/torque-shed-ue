@@ -1153,6 +1153,18 @@ def roof_material(L):
     return g.finish([col, g.const((0.0, 0.0, 1.0)), rough], specular=0.3)
 
 
+def paint_material(L):
+    """[Nov 30] The kits' painted and plain parts (World/WorldRide's RideMesh::Paint: the warehouse and farm kits'
+    doors, frames, trims and their yards' props). beenster on 177 at Little Langdale, "odd materials": drawn in
+    M_RideRoad they took its verge mottle (a noise every 20 cm), so a shed's green doors read as marble. Here the
+    vertex colour is the paint's as it is, a satin finish, sitting back far off as buildings do."""
+    g = L.Graph(L.new_material("M_RidePaint"))
+    vc = g.node(unreal.MaterialExpressionVertexColor)
+    col = g.op(unreal.MaterialExpressionMultiply, vc, g.const(1.0))
+    col = L.far_dull(g, col)
+    return g.finish([col, g.const((0.0, 0.0, 1.0)), g.const(0.6)], specular=0.4)
+
+
 def brick_material(L):
     """[OSM stage 3] The streamed world's brick walls (RideMesh::Brickwork), without any texture:
     the vertex colour the brick's, in stretcher bond (215 by 65 mm bricks, 10 mm joints), each
@@ -1215,6 +1227,8 @@ def scanned_materials(L):
                            # (OSM stage 3: roofs coursed by their roofing, and brick walls in bond)
                            ("M_RideRoof", lambda: roof_material(L)),
                            ("M_RideBrick", lambda: brick_material(L)),
+                           # ([Nov 30] the kits' painted parts: doors, frames, yard props, without the road's mottle)
+                           ("M_RidePaint", lambda: paint_material(L)),
                            # (build 141: the road in Buttertubs' scanned tarmac; the plain one stays without the scan)
                            ("M_RideRoad", lambda: road_material_scanned(L, tex, roles) if "asphalt" in tex else None)):
             # (the level script's makers name their own material in its own folder: put it here, under our name)

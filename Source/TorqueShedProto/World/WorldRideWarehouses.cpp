@@ -257,6 +257,18 @@ namespace
 size_t LayPiece(const WarehousePiece& P, double Ox, double Oz, double Ax, double Az, double Nx, double Nz, double Sx, double Sz, double Y,
 	double Pivot, double SAbove, int Need, RideMesh* const* Into)
 {
+	// [Nov 30] (the plain parts, and the masonry where it shares their mesh, go in its painted parts (M_RidePaint),
+	// not the road's material and its verge mottle: beenster on 177, "odd materials"; made only when a part needs it)
+	RideMesh* Dest[5] = {Into[0], Into[1], Into[2], Into[3], Into[4]};
+	const auto To = [&Dest, Into](int S) -> RideMesh&
+	{
+		if ((S == 0 || (S == 1 && Into[1] == Into[0])) && Dest[S] == Into[0])
+		{
+			Dest[S] = &Into[0]->PaintOf();
+			if (Dest[S]->Alpha.size() < Dest[S]->Vertices()) Dest[S]->Alpha.resize(Dest[S]->Vertices(), 1.0f);
+		}
+		return *Dest[S];
+	};
 	for (int K = 0; K < 5; ++K)
 		if (Into[K]->Alpha.size() < Into[K]->Vertices()) Into[K]->Alpha.resize(Into[K]->Vertices(), 1.0f);
 	std::vector<uint32_t> Where(P.Vertices(), UINT32_MAX);
@@ -266,7 +278,7 @@ size_t LayPiece(const WarehousePiece& P, double Ox, double Oz, double Ax, double
 		const WarehousePiece::Part& Pt = P.Parts[P.PartOf[V]];
 		if (Need < 0 ? Pt.Lod != 0 : Pt.Lod < Need) continue;   // (-1: the close-up detail alone)
 		const int S = Pt.Section < 5 ? Pt.Section : 0;
-		RideMesh& Mi = *Into[S];
+		RideMesh& Mi = To(S);
 		const double Lx = P.Pos[V * 3] * 0.01, Ly0 = P.Pos[V * 3 + 1] * 0.01, Lz = P.Pos[V * 3 + 2] * 0.01;
 		const bool Over = Ly0 > Pivot;
 		const double Ly = Over ? Pivot + (Ly0 - Pivot) * SAbove : Ly0;
@@ -314,8 +326,9 @@ size_t LayPiece(const WarehousePiece& P, double Ox, double Oz, double Ax, double
 		double Dot = 0.0;
 		for (const uint16_t V : {A, B, C})
 			for (int K = 0; K < 3; ++K) Dot += F[K] * Normal[size_t(V) * 3 + size_t(K)];
-		if (Dot >= 0.0) Into[S]->Idx.insert(Into[S]->Idx.end(), {Where[A], Where[B], Where[C]});
-		else Into[S]->Idx.insert(Into[S]->Idx.end(), {Where[A], Where[C], Where[B]});
+		RideMesh& Mt = To(S);
+		if (Dot >= 0.0) Mt.Idx.insert(Mt.Idx.end(), {Where[A], Where[B], Where[C]});
+		else Mt.Idx.insert(Mt.Idx.end(), {Where[A], Where[C], Where[B]});
 		++Laid;
 	}
 	return Laid;

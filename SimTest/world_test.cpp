@@ -432,11 +432,12 @@ int main()
 			long long Budget = 200000;
 			Yard[Way] = DressYard(*Wk, Wk->Designs[size_t(Big)], 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 130.0, 55.0, Way == 1 ? 0 : 2, Clear, Flat, Road, Budget, M);
 			if (Way == 0) Spent = 200000 - Budget;
-			for (size_t V = 0; V < M.Vertices(); ++V)
-			{
-				const double X = M.Pos[V * 3] + M.OriginX, Z = M.Pos[V * 3 + 2] + M.OriginZ;
-				Inside = Inside || Z < -44.0 || (X > 0.5 && X < 129.5 && Z > 0.5 && Z < 54.5);
-			}
+			for (const RideMesh* Mm : {static_cast<const RideMesh*>(&M), static_cast<const RideMesh*>(M.Paint.get())})
+				for (size_t V = 0; Mm && V < Mm->Vertices(); ++V)
+				{
+					const double X = Mm->Pos[V * 3] + Mm->OriginX, Z = Mm->Pos[V * 3 + 2] + Mm->OriginZ;
+					Inside = Inside || Z < -44.0 || (X > 0.5 && X < 129.5 && Z > 0.5 && Z < 54.5);
+				}
 		}
 		SetWarehouseKit(WhText, WhBin);
 		long long Small = 900;
@@ -452,7 +453,7 @@ int main()
 		if (Ok)
 		{
 			const auto Bounds = [](const RideMesh& M, double* Lo, double* Hi) {
-				const RideMesh* All[4] = {&M, M.Roofing.get(), M.Brickwork.get(), M.Render.get()};
+				const RideMesh* All[5] = {&M, M.Roofing.get(), M.Brickwork.get(), M.Render.get(), M.Paint.get()};
 				for (const RideMesh* Mi : All)
 					if (Mi)
 						for (size_t V = 0; V < Mi->Vertices(); ++V)
@@ -489,7 +490,7 @@ int main()
 				bool IsProp = false;
 				for (const WarehouseProp& Pr : Kk->Props) IsProp = IsProp || Pr.Piece == Kp.Piece;
 				if (IsProp) continue;
-				const RideMesh* LookParts[4] = {&L, L.Roofing.get(), L.Brickwork.get(), L.Render.get()};
+				const RideMesh* LookParts[5] = {&L, L.Roofing.get(), L.Brickwork.get(), L.Render.get(), L.Paint.get()};
 				for (const RideMesh* Mi : LookParts)
 					if (Mi)
 						for (size_t V = 0; V < Mi->Vertices(); ++V)

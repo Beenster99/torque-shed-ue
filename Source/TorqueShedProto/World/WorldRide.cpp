@@ -3353,7 +3353,7 @@ void AppendMesh(RideMesh& To, const RideMesh& From)
 		for (uint32_t I : From.Idx) To.Idx.push_back(I + uint32_t(V0));
 	}
 	std::shared_ptr<RideMesh> RideMesh::*const Subs[] = {&RideMesh::Extra, &RideMesh::Stone, &RideMesh::Masonry, &RideMesh::Render, &RideMesh::Roofing,
-		&RideMesh::Brickwork, &RideMesh::Water, &RideMesh::Night, &RideMesh::Signals, &RideMesh::Signs, &RideMesh::Glow, &RideMesh::Turf};
+		&RideMesh::Brickwork, &RideMesh::Water, &RideMesh::Night, &RideMesh::Signals, &RideMesh::Signs, &RideMesh::Glow, &RideMesh::Turf, &RideMesh::Paint};
 	for (std::shared_ptr<RideMesh> RideMesh::*Sub : Subs)
 	{
 		const std::shared_ptr<RideMesh>& B = From.*Sub;

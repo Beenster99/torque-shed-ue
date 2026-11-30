@@ -211,6 +211,7 @@ void PrepareSquare(const TorqueWorld::RideMesh& Mesh, FRidePrepared& Out)
 		Prepare(E->Night.get(), Out);
 		Prepare(E->Signals.get(), Out);
 		Prepare(E->Signs.get(), Out);
+		Prepare(E->Paint.get(), Out);   // [Nov 30] (the kits' painted parts: last, as Place's kinds)
 	}
 }
 
@@ -786,6 +787,7 @@ void ATorqueRideWorld::Begin(std::shared_ptr<TorqueWorld::RidePlan> InPlan)
 	SignMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/RideUK/Materials/M_RideSign.M_RideSign"));
 	RoofMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/RideUK/Materials/M_RideRoof.M_RideRoof"));
 	BrickMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/RideUK/Materials/M_RideBrick.M_RideBrick"));
+	PaintMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/RideUK/Materials/M_RidePaint.M_RidePaint"));   // [Nov 30]
 	if (!LandMaterial || !RoadMaterial)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("Torque ride world: no materials in /Game/RideUK/Materials (run Tools/ue_build_rideuk.py); the ground is drawn plain"));
@@ -801,6 +803,7 @@ void ATorqueRideWorld::Begin(std::shared_ptr<TorqueWorld::RidePlan> InPlan)
 	UE_LOG(LogTemp, Display, TEXT("Torque ride world: roofs %s, brick %s"), RoofMaterial ? TEXT("coursed") : TEXT("plain"), BrickMaterial ? TEXT("coursed") : TEXT("plain"));
 	if (!RoofMaterial) RoofMaterial = RoadMaterial;
 	if (!BrickMaterial) BrickMaterial = RoadMaterial;
+	if (!PaintMaterial) PaintMaterial = RoadMaterial;
 	// (before any square is made: whether its trees come as real ones, and how much grass)
 	const bool bKit = FindKit();
 	BuildKitLooks();   // [warehouses, round 175 fps] (before any square is made: whether its sheds come as instances)
@@ -1290,6 +1293,8 @@ void ATorqueRideWorld::Place(const FIntVector& Key, const TorqueWorld::RideMesh&
 		Kinds.Emplace(Mesh.Extra->Signals.get(), SignalMaterial ? SignalMaterial.Get() : LampMaterial ? LampMaterial.Get() : NightMaterial.Get());
 		// [OSM stage 6A] road signs' faces and lettering, shining back the headlight after dark
 		Kinds.Emplace(Mesh.Extra->Signs.get(), SignMaterial ? SignMaterial.Get() : RoadMaterial.Get());
+		// [Nov 30] the kits' painted parts, without the road's mottle
+		Kinds.Emplace(Mesh.Extra->Paint.get(), PaintMaterial.Get());
 		bNextInRayTracing = Key.X <= TRWI::CVarRayTraceLevel.GetValueOnGameThread();
 		bDeferNext = !(Key.X == 0 && Mesh.Extra->Lights.size() >= 3);   // (street lamps hang on it: in at once)
 		UProceduralMeshComponent* Stands = MakePart(Kinds, false, bAtOnce, Key.X == 0);
@@ -1726,7 +1731,7 @@ void ATorqueRideWorld::TickWarmUp()
 	{
 		if (TRWI::CVarWarmUp.GetValueOnGameThread() == 0) { WarmUpFrames = -1; return; }
 		UMaterialInterface* const Each[] = {LandMaterial, RoadMaterial, StoneMaterial, MasonryMaterial, LampMaterial, RenderMaterial, WaterNow(),
-			NightMaterial, SignalMaterial, SignMaterial, RoofMaterial, BrickMaterial};
+			NightMaterial, SignalMaterial, SignMaterial, RoofMaterial, BrickMaterial, PaintMaterial};
 		WarmUp = NewObject<UProceduralMeshComponent>(this, NAME_None, RF_Transient);
 		WarmUp->SetupAttachment(RootComponent);
 		WarmUp->SetUsingAbsoluteLocation(true);
@@ -2624,6 +2629,7 @@ void ATorqueRideWorld::BuildKitLooks()
 			// (in the square's materials, as the laid kit was: plain in the road's, sheets, brick and concrete in theirs)
 			TArray<TPair<const TorqueWorld::RideMesh*, UMaterialInterface*>> Kinds;
 			Kinds.Emplace(&Look, RoadMaterial.Get());
+			Kinds.Emplace(Look.Paint.get(), PaintMaterial.Get());   // [Nov 30] (its plain parts: painted, not the road's mottle)
 			Kinds.Emplace(Look.Roofing.get(), RoofMaterial.Get());
 			Kinds.Emplace(Look.Brickwork.get(), BrickMaterial.Get());
 			Kinds.Emplace(Look.Render.get(), RenderMaterial.Get());
