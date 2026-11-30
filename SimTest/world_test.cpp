@@ -1539,7 +1539,7 @@ int main()
 							RideMesh Near1;
 							Near1.OriginX = Sx; Near1.OriginZ = Sz;
 							Plan->WildTile(Sx, Sz, 256.0, 2, Near1);
-							NearWild = Near1.Idx.size() / 3;
+							NearWild = Near1.Idx.size() / 3 + (Near1.Stone ? Near1.Stone->Idx.size() / 3 : 0);   // ([Nov 30] near cliffs in the scanned stone)
 							RideMesh Far1;
 							Far1.OriginX = Sx - 2048.0; Far1.OriginZ = Sz - 2048.0;
 							Plan->WildTile(Sx - 2048.0, Sz - 2048.0, 4096.0, 0, Far1);

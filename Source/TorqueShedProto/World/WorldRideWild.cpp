@@ -102,6 +102,7 @@ void RidePlan::WildTile(double X0, double Z0, double Size, int Detail, RideMesh&
 		return !NearestOf(X, Z, Opts, Hit) || Hit.Dist > Hit.Half + Spare;
 	};
 	const double Piece = Detail >= 1 ? 6.0 : 30.0;
+	bool OwnStone = false;   // (whether the cliffs started this square's scanned stone: then its moss is theirs to give)
 	for (int Cz = CellZ0; Cz <= CellZ1; ++Cz)
 		for (int Cx = CellX0; Cx <= CellX1; ++Cx)
 		{
@@ -122,6 +123,13 @@ void RidePlan::WildTile(double X0, double Z0, double Size, int Detail, RideMesh&
 					{
 						// A cliff: from the ground at its top down to the ground below on its right, at
 						// least 3 m, its face broken into slabs leaning a little out of true.
+						// ([Nov 30] beenster, build 177 at Ting Mound, Little Langdale: "black walls?". The mound's
+						// terraces are mapped as cliffs, and every cliff was a flat dark sheet shown both ways from one
+						// side's normal, so seen from below it was lit from behind: black. And where the ground falls
+						// only a metre or two past it (a terrace, a bank, a low outcrop) the 3 m sheet stood up out of
+						// the slope as a fin. Now each slab near is the scanned stone (the walls' M_Stone, bare grey rock
+						// lightly lichened; far off the crag's plain grey), with a face lit each way; and a low step is a rock lip only half a metre
+						// over the ground on its own line, upright, down into the ground below it.)
 						for (int K = 0; K < Bits; ++K)
 						{
 							const P2 Pa = A + U * (L * K / Bits), Pb = A + U * (L * (K + 1) / Bits), Pm = (Pa + Pb) * 0.5;
@@ -129,12 +137,49 @@ void RidePlan::WildTile(double X0, double Z0, double Size, int Detail, RideMesh&
 							const double FootA = Ground(Pa.X + Right.X * 8.0, Pa.Z + Right.Z * 8.0), FootB = Ground(Pb.X + Right.X * 8.0, Pb.Z + Right.Z * 8.0);
 							if (std::isnan(TopA) || std::isnan(TopB) || std::isnan(FootA) || std::isnan(FootB)) continue;
 							if (Detail >= 1 && !OffRoad(Pm.X, Pm.Z, 1.0)) continue;
-							const double LowA = std::fmin(FootA, TopA - 3.0) - 0.5, LowB = std::fmin(FootB, TopB - 3.0) - 0.5;
-							const double Out1 = (Shake(W.Id, Bit.second * 64 + K) - 0.5) * 0.8;
-							const float Tone = float(0.8 + 0.4 * Shake(W.Id, Bit.second * 64 + K + 7));
-							const Paint C = {Crag.R * Tone, Crag.G * Tone, Crag.B * Tone};
-							SkyQuad(Out, Pt(Pa.X + Right.X * 1.2, LowA, Pa.Z + Right.Z * 1.2), Pt(Pb.X + Right.X * 1.2, LowB, Pb.Z + Right.Z * 1.2),
-								Pt(Pb.X + Right.X * Out1, TopB + 0.3, Pb.Z + Right.Z * Out1), Pt(Pa.X + Right.X * Out1, TopA + 0.3, Pa.Z + Right.Z * Out1), C, true);
+							const double Drop = (TopA + TopB - FootA - FootB) * 0.5;
+							const bool Step = Drop < 3.0;
+							double HighA = TopA + 0.3, HighB = TopB + 0.3, LowA = std::fmin(FootA, TopA - 3.0) - 0.5, LowB = std::fmin(FootB, TopB - 3.0) - 0.5, Out1 = (Shake(W.Id, Bit.second * 64 + K) - 0.5) * 0.8;
+							if (Step)
+							{
+								const double OnA = Ground(Pa.X, Pa.Z), OnB = Ground(Pb.X, Pb.Z);
+								if (std::isnan(OnA) || std::isnan(OnB)) continue;
+								HighA = OnA + 0.5;
+								HighB = OnB + 0.5;
+								LowA = std::fmin(OnA, FootA) - 0.6;
+								LowB = std::fmin(OnB, FootB) - 0.6;
+								Out1 = 0.0;
+							}
+							// (the scanned stone on the nearer squares; far off, where squares carry only the skyline's
+							// plain shapes, the crag's own grey)
+							const double Tone = 0.8 + 0.4 * Shake(W.Id, Bit.second * 64 + K + 7);
+							const bool Scanned = Detail >= 1;
+							if (Scanned && !Out.Stone)
+							{
+								Out.Stone = std::make_shared<RideMesh>();
+								Out.Stone->OriginX = Out.OriginX;
+								Out.Stone->OriginZ = Out.OriginZ;
+								Out.StoneTint = LookHere(X0 + Size * 0.5, Z0 + Size * 0.5).WallStone;
+								OwnStone = true;
+							}
+							RideMesh& Rock = Scanned ? *Out.Stone : Out;
+							const Paint Mask = Scanned ? Paint{float(0.42 + 0.16 * Tone), 0.85f, float(0.15 + 0.2 * Shake(W.Id, Bit.second * 64 + K + 11))}   // (the scan's masks: bright, bare, lichen)
+								: Paint{float(Crag.R * Tone), float(Crag.G * Tone), float(Crag.B * Tone)};
+							const V3 Q0 = Pt(Pa.X + Right.X * 1.2, LowA, Pa.Z + Right.Z * 1.2), Q1 = Pt(Pb.X + Right.X * 1.2, LowB, Pb.Z + Right.Z * 1.2);
+							const V3 Q2 = Pt(Pb.X + Right.X * Out1, HighB, Pb.Z + Right.Z * Out1), Q3 = Pt(Pa.X + Right.X * Out1, HighA, Pa.Z + Right.Z * Out1);
+							// (shown towards the ground below on its right, then the same face turned to show uphill: each lit from its own side)
+							const double FaceX = (Q2.Y - Q0.Y) * (Q3.Z - Q1.Z) - (Q2.Z - Q0.Z) * (Q3.Y - Q1.Y), FaceZ = (Q2.X - Q0.X) * (Q3.Y - Q1.Y) - (Q2.Y - Q0.Y) * (Q3.X - Q1.X);
+							const bool Downhill = -(FaceX * Right.X + FaceZ * Right.Z) > 0.0;   // (SkyQuad shows the side minus that cross product points to)
+							if (Downhill)
+							{
+								SkyQuad(Rock, Q0, Q1, Q2, Q3, Mask, false);
+								SkyQuad(Rock, Q0, Q3, Q2, Q1, Mask, false);
+							}
+							else
+							{
+								SkyQuad(Rock, Q0, Q3, Q2, Q1, Mask, false);
+								SkyQuad(Rock, Q0, Q1, Q2, Q3, Mask, false);
+							}
 						}
 					}
 					else
@@ -279,5 +324,7 @@ void RidePlan::WildTile(double X0, double Z0, double Size, int Detail, RideMesh&
 				}
 			}
 		}
+	// (a mesh's alpha is all or nothing, none reading as full moss: a little on the crags)
+	if (OwnStone && Out.Stone && Out.Stone->Alpha.size() < Out.Stone->Vertices()) Out.Stone->Alpha.resize(Out.Stone->Vertices(), 0.12f);
 }
 } // namespace TorqueWorld
