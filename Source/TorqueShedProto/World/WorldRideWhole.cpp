@@ -692,7 +692,7 @@ void RidePlan::PlanWholeJunctions(const std::vector<int>& Path)
 		if (J.Ring >= 0 && !MiniWhole) { Refuse(3); continue; }   // ([stage 7] a mini or compact ring's own roads inside its piece)
 		// ([stage 7] a cluster up to 20 m across too, a small triangle at a T or a crossroads of three or four points: just over
 		// JunctionMerge, turned down, their old pieces stepped 25-70 m2 each, Grassington, Ambleside)
-		static const double SpanMost = WhyOn("WHOLE_SPANMOST") ? std::atof(std::getenv("WHOLE_SPANMOST")) : 20.0;
+		static const double SpanMost = WhyOn("WHOLE_SPANMOST") ? std::atof(std::getenv("WHOLE_SPANMOST")) : 30.0;   // ([stage 7] was 20: UK w90 against w89)
 		if (J.Span > (Gap ? JunctionGap : Slip ? JunctionSlip : SpanOld ? JunctionMerge : SpanMost)) { if (WhyOn("WHOLE_WHY")) std::printf("span4 node %d kind %d span %.1f arms %zu pairs %d gap %d slip %d dual %d\n", J.Nodes.empty() ? -1 : J.Nodes[0], int(J.Kind), J.Span, J.Arms.size(), Pairs, int(Gap), int(Slip), int(J.Dual)); Refuse(4); continue; }
 		if (J.Arms.size() < 3 || J.Arms.size() > (DualCross || DualPair ? 8u : Gap || MiniWhole ? 6u : 5u)) { Refuse(5); continue; }
 		bool Fits = true;
