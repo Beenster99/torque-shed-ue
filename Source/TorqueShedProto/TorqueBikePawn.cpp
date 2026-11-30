@@ -1377,8 +1377,20 @@ void ATorqueBikePawn::ReadInput(float Dt)
 			Acc += FMath::Sqrt(FMath::Square(Line[Ahead + 1].X - Line[Ahead].X) + FMath::Square(Line[Ahead + 1].Z - Line[Ahead].Z));
 			++Ahead;
 		}
-		const double Tx = Line[Ahead].X - P.x, Tz = Line[Ahead].Z - P.z;
 		const V3 Fwd = Sim->Basis.Z * -1.0;
+		// [178] (beenster, build 177: "he is riding down the centre of the road ... and he is not navigating around a
+		// roundabout - more like over it") On a Ride UK ride it steers for its own side of the road, on the lane line the
+		// traffic keeps, round a roundabout on the ring (TorqueTraffic::AimRider); else (a client, off the road) the route.
+		double AimX = Line[Ahead].X, AimZ = Line[Ahead].Z;
+		const double Flat = FMath::Max(FMath::Sqrt(Fwd.x * Fwd.x + Fwd.z * Fwd.z), 1e-6), Hx = Fwd.x / Flat, Hz = Fwd.z / Flat;
+		TorqueTraffic::RiderAim Lane;
+		const bool bLane = ATorqueTraffic::RobotAim(GetWorld(), P.x, P.z, Hx, Hz, Look, Lane);
+		if (bLane)
+		{
+			AimX = Lane.X;
+			AimZ = Lane.Z;
+		}
+		const double Tx = AimX - P.x, Tz = AimZ - P.z;
 		double Err = FMath::Atan2(-Tx, -Tz) - FMath::Atan2(-Fwd.x, -Fwd.z);
 		while (Err > PI) Err -= 2.0 * PI;
 		while (Err < -PI) Err += 2.0 * PI;
@@ -1408,6 +1420,10 @@ void ATorqueBikePawn::ReadInput(float Dt)
 			const double Brake = FMath::Max(0.8, 2.0 - 9.81 * Fall);
 			Corner = FMath::Min(Corner, FMath::Sqrt(9.81 * FMath::Tan(0.42) / Bend + 2.0 * Brake * FMath::Max(0.0, Acc - 3.0)));
 		}
+		if (bLane) Corner = FMath::Min(Corner, Lane.Speed);   // (the lane's own bends: a roundabout's ring)
+		// (and the traffic ahead in its path: it hangs back behind, and stops short of one stood)
+		if (const std::vector<TorqueTraffic::VehicleView>* Shown = ATorqueTraffic::Views(GetWorld()))
+			Corner = FMath::Min(Corner, TorqueTraffic::RiderHoldFor(*Shown, P.x, P.z, Hx, Hz, Sim->Speed));
 		const double Gap = FMath::Min(Want, Corner) - Sim->Speed;
 		Throttle = FMath::Clamp(Gap * 0.4, 0.0, 1.0);
 		FrontBrake = FMath::Clamp(-Gap * 0.5, 0.0, 0.8) * FMath::Clamp(1.0 - FMath::Abs(Sim->LeanAngle) / 0.7, 0.4, 1.0);

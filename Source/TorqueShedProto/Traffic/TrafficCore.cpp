@@ -1584,4 +1584,63 @@ void Stream::Unpack(const std::vector<float>& In, double Late)
 	}
 	List.erase(std::remove_if(List.begin(), List.end(), [&Seen](const Vehicle& V) { return std::find(Seen.begin(), Seen.end(), V.Id) == Seen.end(); }), List.end());
 }
+
+// ------------------------------------------------------------------------------------------------- the robot rider (178)
+
+bool AimRider(const Rail& R, double X, double Z, double Hx, double Hz, double Look, double Hint, RiderAim& Out, double Lean, double Brake)
+{
+	if (!R.Valid()) return false;
+	double S = 0.0, Left = 0.0;
+	if (!R.Project(X, Z, 25.0, S, Left, Hint, 200.0) && !R.Project(X, Z, 25.0, S, Left)) return false;
+	const Rail::Sample Here = R.At(S);
+	const int Dir = Hx * Here.Fx + Hz * Here.Fz >= 0.0 ? 1 : -1;
+	// (a bike's place in its lane: a little left of the lane's middle on a two-lane road, clear of the edge on a narrow one;
+	// one way: the nearside lane)
+	const double Keep = R.KeepLeft ? -1.0 : 1.0;
+	auto LaneAt = [&](double At) {
+		const Rail::Sample A = R.At(At);
+		const double Lane = A.OneWay != 0 ? (A.Half >= 3.0 ? A.Half * 0.5 : std::max(0.0, A.Half - 1.0))
+		                                  : Clamp(A.Half * 0.5, std::min(0.6, A.Half * 0.3), std::max(0.0, A.Half - 0.8));
+		return Keep * Dir * Lane;   // (right of the middle the way S grows)
+	};
+	const double Ahead = S + Dir * Look;
+	const Rail::Sample A = R.At(Clamp(Ahead, R.SMin(), R.SMax()));
+	const double Right = LaneAt(Ahead);
+	Out.X = A.X - A.Fz * Right;
+	Out.Z = A.Z + A.Fx * Right;
+	Out.S = S;
+	Out.Dir = Dir;
+	Out.Right = -Left * Dir;
+	Out.Lane = LaneAt(S) * Dir;
+	// The bends ahead (the lane's, 90 m): each one's speed at Lean, plus what braking at Brake takes off getting to it.
+	Out.Speed = 1e9;
+	for (double D = 0.0; D <= 90.0; D += 3.0)
+	{
+		const double K = std::fabs(R.Curvature(S + Dir * D));
+		if (K < 1e-4) continue;
+		Out.Speed = std::min(Out.Speed, std::sqrt(9.81 * std::tan(Lean) / K + 2.0 * Brake * std::max(0.0, D - 3.0)));
+	}
+	return true;
+}
+
+double RiderHoldFor(const std::vector<VehicleView>& Shown, double X, double Z, double Hx, double Hz, double V, double Brake)
+{
+	double Most = 1e9;
+	for (const VehicleView& O : Shown)
+	{
+		const double Dx = O.X - X, Dz = O.Z - Z;
+		const double Along = Dx * Hx + Dz * Hz, Across = std::fabs(-Dx * Hz + Dz * Hx);
+		if (Along <= 0.0 || Along > 120.0) continue;
+		const KindSpec& So = SpecOf(O.Kind);
+		if (Across > So.HalfWidth + 0.4 + 0.6) continue;   // (not in its path: a bike's half width and a little room)
+		const double Ox = std::cos(O.Yaw), Oz = std::sin(O.Yaw);
+		const double Same = Ox * Hx + Oz * Hz;
+		if (Same < -0.3 && O.V > 1.0) continue;   // (coming the other way: the lane line keeps them apart)
+		const double Theirs = std::max(0.0, O.V * Same);
+		const double Gap = Along - So.Length * 0.5 - 1.0 - 6.0 - Theirs * 2.0 * 0.5;
+		Most = std::min(Most, std::sqrt(Theirs * Theirs + 2.0 * Brake * std::max(0.0, Gap)));
+	}
+	(void)V;
+	return Most;
+}
 } // namespace TorqueTraffic
