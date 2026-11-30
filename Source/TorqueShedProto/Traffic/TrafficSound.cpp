@@ -180,7 +180,7 @@ void ATorqueTrafficSound::Tick(float DeltaSeconds)
 	for (int32 I = 0; I < int32(Views->size()); ++I)
 	{
 		const TT::VehicleView& V = (*Views)[size_t(I)];
-		const double D = FVector::Dist(Ue(V.X, V.Y, V.Z), At) / 100.0;
+		const double D = FVector::Dist(TTS::Ue(V.X, V.Y, V.Z), At) / 100.0;
 		if (D > HearM) continue;
 		Cands.push_back({I, D / TTS::VoiceOf(V.Kind).Weight});
 	}
@@ -218,7 +218,7 @@ void ATorqueTrafficSound::Tick(float DeltaSeconds)
 		const TT::VehicleView& V = (*Views)[size_t(Which[S])];
 		const TTS::FVoice& Voice = TTS::VoiceOf(V.Kind);
 		FSlot& L = Slot[S];
-		const FVector Pos = Ue(V.X, V.Y + (Voice.bHeavy ? 1.2 : 0.7), V.Z);
+		const FVector Pos = TTS::Ue(V.X, V.Y + (Voice.bHeavy ? 1.2 : 0.7), V.Z);
 		Ears[S]->SetWorldLocation(Pos);
 		if (!L.Engine) L.Engine = Sfx->MakeLoop(Ears[S], FVector::ZeroVector, Voice.Db, Voice.UnitCm);
 		if (!L.Tyres) L.Tyres = Sfx->MakeLoop(Ears[S], FVector(0, 0, -50.0), Voice.TyreDb, Voice.UnitCm);
