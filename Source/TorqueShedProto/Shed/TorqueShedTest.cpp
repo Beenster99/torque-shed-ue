@@ -32,6 +32,7 @@
 #include "TorqueBikePawn.h"
 #include "World/TorqueFerry.h"
 #include "World/TorqueTrains.h"   // [trains]
+#include "World/TorqueTraffic.h"   // [AI traffic]
 #include "World/TorqueRideWorld.h"
 #include "World/WorldRide.h"
 #include "World/WorldRoute.h"
@@ -729,7 +730,8 @@ bool UTorqueShedTest::RunStep(const FString& S)
 	if (Verb == TEXT("ridelog") || Verb == TEXT("robot") || Verb == TEXT("camera") || Verb == TEXT("lever") || Verb == TEXT("brakestop") || Verb == TEXT("lean") || Verb == TEXT("crash") ||
 		Verb == TEXT("launch") || Verb == TEXT("foot") || Verb == TEXT("gear") || Verb == TEXT("ignition") || Verb == TEXT("clutch") || Verb == TEXT("bikestate") || Verb == TEXT("stall") ||
 		Verb == TEXT("ridepos") || Verb == TEXT("lights") || Verb == TEXT("tft") || Verb == TEXT("stop") || Verb == TEXT("climb") || Verb == TEXT("placestop") ||
-		Verb == TEXT("helmet") || Verb == TEXT("garage") || Verb == TEXT("ferry") || Verb == TEXT("trains") || Verb == TEXT("crossings"))
+		Verb == TEXT("helmet") || Verb == TEXT("garage") || Verb == TEXT("ferry") || Verb == TEXT("trains") || Verb == TEXT("crossings") ||
+		Verb == TEXT("traffic"))
 	{
 		ATorqueBikePawn* Bike = nullptr;
 		for (TActorIterator<ATorqueBikePawn> It(World); It; ++It)
@@ -834,6 +836,12 @@ bool UTorqueShedTest::RunStep(const FString& S)
 		if (Verb == TEXT("trains"))
 		{
 			Said(ATorqueTrains::Test(World, P.Num() > 1 ? P[1].ToLower() : FString(TEXT("where")), Bike));
+			return true;
+		}
+		// [AI traffic] traffic:status|check|near: how many out, wanted and the cap; the stream's checks; the nearest vehicle.
+		if (Verb == TEXT("traffic"))
+		{
+			Said(ATorqueTraffic::Test(World, P.Num() > 1 ? P[1].ToLower() : FString(TEXT("status")), Bike));
 			return true;
 		}
 		// [trains] crossings:next: our bike put on the road short of the level crossing that closes soonest.
@@ -1650,6 +1658,15 @@ bool UTorqueShedTest::RunStep(const FString& S)
 		// family, engine block, cross-brand twin, carb/pod order)? Logs "fits" or the reason.
 		const FString Why = B->TestV2FitReason(TestBay, FName(*P[1].ToLower()), FName(*P[2].ToLower()));
 		Said(FString::Printf(TEXT("v2fit bay %d %s %s: %s"), TestBay + 1, *P[1], *P[2], Why.IsEmpty() ? TEXT("fits") : *Why));
+		return true;
+	}
+	if (Verb == TEXT("boughtname"))
+	{
+		// [V3 bikes] "boughtname": a bought bike (bay N's, else the first there is) given its class name back, then the
+		// load's rename: logs "... now \"Simon's Ducati Multistrada V4 S\" ...: PASS" (or FAIL, or "not checked").
+		const FString Out = B->TestBoughtName(TestBay);
+		if (Out.EndsWith(TEXT("PASS"))) Said(Out);
+		else Warn(Out);
 		return true;
 	}
 	if (Verb == TEXT("order") && P.Num() >= 2)

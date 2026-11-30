@@ -691,7 +691,8 @@ class Graph:
             r_out = ""
         mel.connect_material_property(rough, r_out, unreal.MaterialProperty.MP_ROUGHNESS)
         if specular is not None:
-            mel.connect_material_property(self.const(specular), "", unreal.MaterialProperty.MP_SPECULAR)
+            spec = self.const(specular) if isinstance(specular, (int, float)) else specular   # (or a node: per pixel)
+            mel.connect_material_property(spec, "", unreal.MaterialProperty.MP_SPECULAR)
         mel.recompile_material(self.m)
         unreal.EditorAssetLibrary.save_loaded_asset(self.m)
         return self.m

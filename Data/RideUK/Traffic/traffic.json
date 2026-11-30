@@ -1,0 +1,1748 @@
+{
+ "about": "Ride UK's traffic vehicles (AI traffic plan stage 5), made by Tools/traffic/build.py: our own designs, made-up operators. World/TorqueTraffic reads it. Do not edit by hand.",
+ "frame": "metres; x forward, y to the vehicle's left, z up; each model's origin mid-length on its centre line at the ground. A wheel mesh is centred on its hub, its outer face +y: a wheel with y < 0 is turned half round about z.",
+ "content_path": "/Game/RideUK/Traffic",
+ "custom_data": [
+  "livery main r",
+  "g",
+  "b",
+  "livery second r",
+  "g",
+  "b",
+  "operator row + destination/10 (operator -1: no name)",
+  "headlamps 0 off 0.5 dipped 1 main",
+  "side and tail lamps",
+  "brake",
+  "left indicator",
+  "right indicator",
+  "reversing",
+  "amber beacon",
+  "hazards"
+ ],
+ "names": {
+  "atlas": "names.png",
+  "rows": 24,
+  "row_aspect": 16.0,
+  "operators": [
+   "Pikestone Parcels",
+   "Swinsty Dale Dairies",
+   "Curlewmoor Freight",
+   "Brackenfold Removals",
+   "Ribble & Lune Haulage",
+   "Fellgarth Plumbing",
+   "Throstlenest Coaches",
+   "Ghyllside Rider",
+   "Scarthwaite Buses",
+   "Greystang Builders",
+   "Hagg Lane Hire",
+   "Niddholme Fresh Foods",
+   "Hollinbeck Travel",
+   "Kettlesing Joinery",
+   "Tarnbrook Logistics",
+   "Foldside Farm Supplies"
+  ],
+  "destinations": [
+   "Town Centre",
+   "Railway Station",
+   "Market Place",
+   "Village Circular",
+   "Hospital",
+   "Not In Service",
+   "Bus Station",
+   "Park & Ride"
+  ],
+  "destination_row0": 16
+ },
+ "kinds": {
+  "van_small": {
+   "models": [
+    {
+     "id": "van_small",
+     "parts": [
+      "van_small"
+     ]
+    }
+   ],
+   "liveries": [
+    {
+     "name": "white",
+     "a": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "b": [
+      0.02,
+      0.04,
+      0.14
+     ],
+     "operator": -1,
+     "weight": 3
+    },
+    {
+     "name": "silver",
+     "a": [
+      0.45,
+      0.46,
+      0.47
+     ],
+     "b": [
+      0.02,
+      0.02,
+      0.022
+     ],
+     "operator": -1,
+     "weight": 1.5
+    },
+    {
+     "name": "red",
+     "a": [
+      0.45,
+      0.02,
+      0.02
+     ],
+     "b": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "operator": -1,
+     "weight": 1.0
+    },
+    {
+     "name": "Fellgarth Plumbing",
+     "a": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "b": [
+      0.02,
+      0.04,
+      0.14
+     ],
+     "operator": 5,
+     "weight": 1.0
+    },
+    {
+     "name": "Kettlesing Joinery",
+     "a": [
+      0.02,
+      0.14,
+      0.05
+     ],
+     "b": [
+      0.72,
+      0.62,
+      0.42
+     ],
+     "operator": 13,
+     "weight": 1.0
+    }
+   ],
+   "sound": {
+    "engine": "traffic_van",
+    "tyres": "traffic_tyres_car"
+   },
+   "handling": {
+    "top_speed": 31.0,
+    "accel": 2.2,
+    "brake": 4.5,
+    "hill": 0.85
+   }
+  },
+  "van_panel": {
+   "models": [
+    {
+     "id": "van_panel",
+     "parts": [
+      "van_panel"
+     ]
+    }
+   ],
+   "liveries": [
+    {
+     "name": "white",
+     "a": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "b": [
+      0.02,
+      0.04,
+      0.14
+     ],
+     "operator": -1,
+     "weight": 4
+    },
+    {
+     "name": "silver",
+     "a": [
+      0.45,
+      0.46,
+      0.47
+     ],
+     "b": [
+      0.02,
+      0.02,
+      0.022
+     ],
+     "operator": -1,
+     "weight": 1.5
+    },
+    {
+     "name": "navy",
+     "a": [
+      0.02,
+      0.04,
+      0.14
+     ],
+     "b": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "operator": -1,
+     "weight": 1.0
+    },
+    {
+     "name": "Pikestone Parcels",
+     "a": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "b": [
+      0.45,
+      0.02,
+      0.02
+     ],
+     "operator": 0,
+     "weight": 1.5
+    },
+    {
+     "name": "Hagg Lane Hire",
+     "a": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "b": [
+      0.02,
+      0.14,
+      0.05
+     ],
+     "operator": 10,
+     "weight": 1.0
+    },
+    {
+     "name": "Greystang Builders",
+     "a": [
+      0.75,
+      0.5,
+      0.02
+     ],
+     "b": [
+      0.02,
+      0.02,
+      0.022
+     ],
+     "operator": 9,
+     "weight": 1.0
+    },
+    {
+     "name": "Swinsty Dale Dairies",
+     "a": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "b": [
+      0.02,
+      0.09,
+      0.32
+     ],
+     "operator": 1,
+     "weight": 0.6
+    }
+   ],
+   "sound": {
+    "engine": "traffic_van",
+    "tyres": "traffic_tyres_car"
+   },
+   "handling": {
+    "top_speed": 31.0,
+    "accel": 1.8,
+    "brake": 4.0,
+    "hill": 0.75
+   }
+  },
+  "van_luton": {
+   "models": [
+    {
+     "id": "van_luton",
+     "parts": [
+      "van_luton"
+     ]
+    }
+   ],
+   "liveries": [
+    {
+     "name": "white",
+     "a": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "b": [
+      0.02,
+      0.04,
+      0.14
+     ],
+     "operator": -1,
+     "weight": 2
+    },
+    {
+     "name": "Brackenfold Removals",
+     "a": [
+      0.72,
+      0.62,
+      0.42
+     ],
+     "b": [
+      0.2,
+      0.015,
+      0.02
+     ],
+     "operator": 3,
+     "weight": 1.0
+    },
+    {
+     "name": "Hagg Lane Hire",
+     "a": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "b": [
+      0.02,
+      0.14,
+      0.05
+     ],
+     "operator": 10,
+     "weight": 1.0
+    }
+   ],
+   "sound": {
+    "engine": "traffic_van",
+    "tyres": "traffic_tyres_car"
+   },
+   "handling": {
+    "top_speed": 28.0,
+    "accel": 1.3,
+    "brake": 3.5,
+    "hill": 0.6
+   }
+  },
+  "lorry_rigid": {
+   "models": [
+    {
+     "id": "lorry_rigid",
+     "parts": [
+      "lorry_rigid"
+     ]
+    }
+   ],
+   "liveries": [
+    {
+     "name": "white",
+     "a": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "b": [
+      0.02,
+      0.04,
+      0.14
+     ],
+     "operator": -1,
+     "weight": 1.5
+    },
+    {
+     "name": "Swinsty Dale Dairies",
+     "a": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "b": [
+      0.02,
+      0.09,
+      0.32
+     ],
+     "operator": 1,
+     "weight": 1.0
+    },
+    {
+     "name": "Foldside Farm Supplies",
+     "a": [
+      0.02,
+      0.14,
+      0.05
+     ],
+     "b": [
+      0.75,
+      0.5,
+      0.02
+     ],
+     "operator": 15,
+     "weight": 1.0
+    },
+    {
+     "name": "Niddholme Fresh Foods",
+     "a": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "b": [
+      0.02,
+      0.14,
+      0.05
+     ],
+     "operator": 11,
+     "weight": 1.0
+    },
+    {
+     "name": "Curlewmoor Freight",
+     "a": [
+      0.02,
+      0.09,
+      0.32
+     ],
+     "b": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "operator": 2,
+     "weight": 1.0
+    }
+   ],
+   "sound": {
+    "engine": "traffic_lorry",
+    "tyres": "traffic_tyres_heavy"
+   },
+   "handling": {
+    "top_speed": 25.0,
+    "accel": 0.8,
+    "brake": 3.0,
+    "hill": 0.45
+   }
+  },
+  "artic": {
+   "models": [
+    {
+     "id": "artic_unit+artic_trailer",
+     "parts": [
+      "artic_unit",
+      "artic_trailer"
+     ]
+    }
+   ],
+   "liveries": [
+    {
+     "name": "white",
+     "a": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "b": [
+      0.02,
+      0.04,
+      0.14
+     ],
+     "operator": -1,
+     "weight": 1.5
+    },
+    {
+     "name": "Tarnbrook Logistics",
+     "a": [
+      0.02,
+      0.04,
+      0.14
+     ],
+     "b": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "operator": 14,
+     "weight": 1.0
+    },
+    {
+     "name": "Ribble & Lune Haulage",
+     "a": [
+      0.45,
+      0.02,
+      0.02
+     ],
+     "b": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "operator": 4,
+     "weight": 1.0
+    },
+    {
+     "name": "Curlewmoor Freight",
+     "a": [
+      0.02,
+      0.09,
+      0.32
+     ],
+     "b": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "operator": 2,
+     "weight": 1.0
+    },
+    {
+     "name": "Niddholme Fresh Foods",
+     "a": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "b": [
+      0.02,
+      0.14,
+      0.05
+     ],
+     "operator": 11,
+     "weight": 1.0
+    }
+   ],
+   "sound": {
+    "engine": "traffic_lorry",
+    "tyres": "traffic_tyres_heavy"
+   },
+   "handling": {
+    "top_speed": 25.0,
+    "accel": 0.6,
+    "brake": 2.8,
+    "hill": 0.35
+   }
+  },
+  "coach": {
+   "models": [
+    {
+     "id": "coach",
+     "parts": [
+      "coach"
+     ]
+    }
+   ],
+   "liveries": [
+    {
+     "name": "Throstlenest Coaches",
+     "a": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "b": [
+      0.2,
+      0.015,
+      0.02
+     ],
+     "operator": 6,
+     "weight": 1.0
+    },
+    {
+     "name": "Hollinbeck Travel",
+     "a": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "b": [
+      0.02,
+      0.15,
+      0.17
+     ],
+     "operator": 12,
+     "weight": 1.0
+    },
+    {
+     "name": "plain",
+     "a": [
+      0.45,
+      0.46,
+      0.47
+     ],
+     "b": [
+      0.02,
+      0.04,
+      0.14
+     ],
+     "operator": -1,
+     "weight": 0.5
+    }
+   ],
+   "sound": {
+    "engine": "traffic_coach",
+    "tyres": "traffic_tyres_heavy"
+   },
+   "handling": {
+    "top_speed": 27.5,
+    "accel": 0.8,
+    "brake": 3.0,
+    "hill": 0.55
+   }
+  },
+  "bus_single": {
+   "models": [
+    {
+     "id": "bus_single",
+     "parts": [
+      "bus_single"
+     ]
+    }
+   ],
+   "liveries": [
+    {
+     "name": "Ghyllside Rider",
+     "a": [
+      0.02,
+      0.14,
+      0.05
+     ],
+     "b": [
+      0.72,
+      0.62,
+      0.42
+     ],
+     "operator": 7,
+     "weight": 1.0
+    },
+    {
+     "name": "Scarthwaite Buses",
+     "a": [
+      0.45,
+      0.02,
+      0.02
+     ],
+     "b": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "operator": 8,
+     "weight": 1.0
+    }
+   ],
+   "sound": {
+    "engine": "traffic_bus",
+    "tyres": "traffic_tyres_heavy"
+   },
+   "handling": {
+    "top_speed": 22.0,
+    "accel": 1.0,
+    "brake": 3.0,
+    "hill": 0.55
+   }
+  },
+  "bus_double": {
+   "models": [
+    {
+     "id": "bus_double",
+     "parts": [
+      "bus_double"
+     ]
+    }
+   ],
+   "liveries": [
+    {
+     "name": "Ghyllside Rider",
+     "a": [
+      0.02,
+      0.14,
+      0.05
+     ],
+     "b": [
+      0.72,
+      0.62,
+      0.42
+     ],
+     "operator": 7,
+     "weight": 1.0
+    },
+    {
+     "name": "Scarthwaite Buses",
+     "a": [
+      0.45,
+      0.02,
+      0.02
+     ],
+     "b": [
+      0.78,
+      0.78,
+      0.76
+     ],
+     "operator": 8,
+     "weight": 1.0
+    }
+   ],
+   "sound": {
+    "engine": "traffic_bus",
+    "tyres": "traffic_tyres_heavy"
+   },
+   "handling": {
+    "top_speed": 20.0,
+    "accel": 0.9,
+    "brake": 3.0,
+    "hill": 0.5
+   }
+  },
+  "tractor": {
+   "models": [
+    {
+     "id": "tractor",
+     "parts": [
+      "tractor"
+     ]
+    },
+    {
+     "id": "tractor+tractor_trailer",
+     "parts": [
+      "tractor",
+      "tractor_trailer"
+     ]
+    }
+   ],
+   "liveries": [
+    {
+     "name": "teal",
+     "a": [
+      0.02,
+      0.15,
+      0.17
+     ],
+     "b": [
+      0.42,
+      0.43,
+      0.42
+     ],
+     "operator": -1,
+     "weight": 1.0
+    },
+    {
+     "name": "burgundy",
+     "a": [
+      0.2,
+      0.018,
+      0.035
+     ],
+     "b": [
+      0.08,
+      0.082,
+      0.086
+     ],
+     "operator": -1,
+     "weight": 1.0
+    },
+    {
+     "name": "slate",
+     "a": [
+      0.12,
+      0.13,
+      0.14
+     ],
+     "b": [
+      0.55,
+      0.5,
+      0.38
+     ],
+     "operator": -1,
+     "weight": 1.0
+    }
+   ],
+   "sound": {
+    "engine": "traffic_tractor",
+    "tyres": "traffic_tyres_heavy"
+   },
+   "handling": {
+    "top_speed": 11.0,
+    "accel": 0.8,
+    "brake": 3.0,
+    "hill": 0.5
+   }
+  }
+ },
+ "models": {
+  "van_panel": {
+   "mesh": "SM_Traffic_van_panel",
+   "triangles": [
+    13180,
+    3056,
+    812
+   ],
+   "box": {
+    "min": [
+     -2.915,
+     -1.33,
+     0.145
+    ],
+    "max": [
+     2.831,
+     1.33,
+     2.506
+    ]
+   },
+   "length": 5.75,
+   "width": 2.0,
+   "width_mirrors": 2.66,
+   "height": 2.51,
+   "wheels": [
+    {
+     "x": 1.715,
+     "y": 0.86,
+     "z": 0.345,
+     "wheel": "van",
+     "steer": true
+    },
+    {
+     "x": 1.715,
+     "y": -0.86,
+     "z": 0.345,
+     "wheel": "van",
+     "steer": true
+    },
+    {
+     "x": -1.585,
+     "y": 0.86,
+     "z": 0.345,
+     "wheel": "van",
+     "steer": false
+    },
+    {
+     "x": -1.585,
+     "y": -0.86,
+     "z": 0.345,
+     "wheel": "van",
+     "steer": false
+    }
+   ],
+   "lamps": {
+    "head": [
+     [
+      2.635,
+      0.64,
+      0.85
+     ],
+     [
+      2.635,
+      -0.64,
+      0.85
+     ]
+    ],
+    "tail": [
+     [
+      -2.773,
+      0.91,
+      1.19
+     ],
+     [
+      -2.773,
+      -0.91,
+      1.19
+     ]
+    ]
+   }
+  },
+  "van_small": {
+   "mesh": "SM_Traffic_van_small",
+   "triangles": [
+    11952,
+    2868,
+    816
+   ],
+   "box": {
+    "min": [
+     -2.4,
+     -1.25,
+     0.135
+    ],
+    "max": [
+     2.316,
+     1.25,
+     1.9
+    ]
+   },
+   "length": 4.72,
+   "width": 1.84,
+   "width_mirrors": 2.5,
+   "height": 1.9,
+   "wheels": [
+    {
+     "x": 1.4,
+     "y": 0.78,
+     "z": 0.345,
+     "wheel": "van_alloy",
+     "steer": true
+    },
+    {
+     "x": 1.4,
+     "y": -0.78,
+     "z": 0.345,
+     "wheel": "van_alloy",
+     "steer": true
+    },
+    {
+     "x": -1.35,
+     "y": 0.78,
+     "z": 0.345,
+     "wheel": "van_alloy",
+     "steer": false
+    },
+    {
+     "x": -1.35,
+     "y": -0.78,
+     "z": 0.345,
+     "wheel": "van_alloy",
+     "steer": false
+    }
+   ],
+   "lamps": {
+    "head": [
+     [
+      2.12,
+      0.56,
+      0.77
+     ],
+     [
+      2.12,
+      -0.56,
+      0.77
+     ]
+    ],
+    "tail": [
+     [
+      -2.258,
+      0.83,
+      0.99
+     ],
+     [
+      -2.258,
+      -0.83,
+      0.99
+     ]
+    ]
+   }
+  },
+  "van_luton": {
+   "mesh": "SM_Traffic_van_luton",
+   "triangles": [
+    10150,
+    2588,
+    826
+   ],
+   "box": {
+    "min": [
+     -3.4,
+     -1.33,
+     0.175
+    ],
+    "max": [
+     3.416,
+     1.33,
+     3.305
+    ]
+   },
+   "length": 6.82,
+   "width": 2.16,
+   "width_mirrors": 2.66,
+   "height": 3.31,
+   "wheels": [
+    {
+     "x": 2.3,
+     "y": 0.86,
+     "z": 0.345,
+     "wheel": "van",
+     "steer": true
+    },
+    {
+     "x": 2.3,
+     "y": -0.86,
+     "z": 0.345,
+     "wheel": "van",
+     "steer": true
+    },
+    {
+     "x": -1.45,
+     "y": 0.86,
+     "z": 0.345,
+     "wheel": "van",
+     "steer": false
+    },
+    {
+     "x": -1.45,
+     "y": -0.86,
+     "z": 0.345,
+     "wheel": "van",
+     "steer": false
+    }
+   ],
+   "lamps": {
+    "head": [
+     [
+      3.22,
+      0.64,
+      0.85
+     ],
+     [
+      3.22,
+      -0.64,
+      0.85
+     ]
+    ],
+    "tail": [
+     [
+      -3.25,
+      0.83,
+      0.5
+     ],
+     [
+      -3.25,
+      -0.83,
+      0.5
+     ]
+    ]
+   }
+  },
+  "bus_single": {
+   "mesh": "SM_Traffic_bus_single",
+   "triangles": [
+    15636,
+    4388,
+    1266
+   ],
+   "box": {
+    "min": [
+     -5.476,
+     -1.505,
+     0.19
+    ],
+    "max": [
+     5.91,
+     1.505,
+     3.31
+    ]
+   },
+   "length": 11.39,
+   "width": 2.55,
+   "width_mirrors": 3.01,
+   "height": 3.31,
+   "wheels": [
+    {
+     "x": 2.75,
+     "y": 0.855,
+     "z": 0.53,
+     "wheel": "bus",
+     "steer": true
+    },
+    {
+     "x": 2.75,
+     "y": -0.855,
+     "z": 0.53,
+     "wheel": "bus",
+     "steer": true
+    },
+    {
+     "x": -2.65,
+     "y": 0.695,
+     "z": 0.53,
+     "wheel": "truck_twin",
+     "steer": false
+    },
+    {
+     "x": -2.65,
+     "y": -0.695,
+     "z": 0.53,
+     "wheel": "truck_twin",
+     "steer": false
+    }
+   ],
+   "lamps": {
+    "head": [
+     [
+      5.37,
+      0.855,
+      0.72
+     ],
+     [
+      5.37,
+      -0.855,
+      0.72
+     ]
+    ],
+    "tail": [
+     [
+      -5.408,
+      1.135,
+      1.0
+     ],
+     [
+      -5.408,
+      -1.135,
+      1.0
+     ]
+    ]
+   }
+  },
+  "bus_double": {
+   "mesh": "SM_Traffic_bus_double",
+   "triangles": [
+    29700,
+    6960,
+    1670
+   ],
+   "box": {
+    "min": [
+     -5.376,
+     -1.505,
+     0.19
+    ],
+    "max": [
+     5.81,
+     1.505,
+     4.3
+    ]
+   },
+   "length": 11.19,
+   "width": 2.55,
+   "width_mirrors": 3.01,
+   "height": 4.3,
+   "wheels": [
+    {
+     "x": 2.7,
+     "y": 0.855,
+     "z": 0.53,
+     "wheel": "bus",
+     "steer": true
+    },
+    {
+     "x": 2.7,
+     "y": -0.855,
+     "z": 0.53,
+     "wheel": "bus",
+     "steer": true
+    },
+    {
+     "x": -3.1,
+     "y": 0.695,
+     "z": 0.53,
+     "wheel": "truck_twin",
+     "steer": false
+    },
+    {
+     "x": -3.1,
+     "y": -0.695,
+     "z": 0.53,
+     "wheel": "truck_twin",
+     "steer": false
+    }
+   ],
+   "lamps": {
+    "head": [
+     [
+      5.27,
+      0.855,
+      0.72
+     ],
+     [
+      5.27,
+      -0.855,
+      0.72
+     ]
+    ],
+    "tail": [
+     [
+      -5.308,
+      1.135,
+      1.0
+     ],
+     [
+      -5.308,
+      -1.135,
+      1.0
+     ]
+    ]
+   }
+  },
+  "coach": {
+   "mesh": "SM_Traffic_coach",
+   "triangles": [
+    26832,
+    5808,
+    1210
+   ],
+   "box": {
+    "min": [
+     -6.176,
+     -1.505,
+     0.265
+    ],
+    "max": [
+     6.61,
+     1.505,
+     3.55
+    ]
+   },
+   "length": 12.79,
+   "width": 2.55,
+   "width_mirrors": 3.01,
+   "height": 3.55,
+   "wheels": [
+    {
+     "x": 3.55,
+     "y": 0.855,
+     "z": 0.53,
+     "wheel": "truck",
+     "steer": true
+    },
+    {
+     "x": 3.55,
+     "y": -0.855,
+     "z": 0.53,
+     "wheel": "truck",
+     "steer": true
+    },
+    {
+     "x": -2.75,
+     "y": 0.695,
+     "z": 0.53,
+     "wheel": "truck_twin",
+     "steer": false
+    },
+    {
+     "x": -2.75,
+     "y": -0.695,
+     "z": 0.53,
+     "wheel": "truck_twin",
+     "steer": false
+    }
+   ],
+   "lamps": {
+    "head": [
+     [
+      6.07,
+      0.855,
+      0.72
+     ],
+     [
+      6.07,
+      -0.855,
+      0.72
+     ]
+    ],
+    "tail": [
+     [
+      -6.108,
+      1.135,
+      1.0
+     ],
+     [
+      -6.108,
+      -1.135,
+      1.0
+     ]
+    ]
+   }
+  },
+  "lorry_rigid": {
+   "mesh": "SM_Traffic_lorry_rigid",
+   "triangles": [
+    8954,
+    2694,
+    870
+   ],
+   "box": {
+    "min": [
+     -5.068,
+     -1.69,
+     0.42
+    ],
+    "max": [
+     5.241,
+     1.69,
+     4.009
+    ]
+   },
+   "length": 10.31,
+   "width": 2.55,
+   "width_mirrors": 3.38,
+   "height": 4.01,
+   "wheels": [
+    {
+     "x": 3.6,
+     "y": 1.0,
+     "z": 0.53,
+     "wheel": "truck",
+     "steer": true
+    },
+    {
+     "x": 3.6,
+     "y": -1.0,
+     "z": 0.53,
+     "wheel": "truck",
+     "steer": true
+    },
+    {
+     "x": -1.8,
+     "y": 0.84,
+     "z": 0.53,
+     "wheel": "truck_twin",
+     "steer": false
+    },
+    {
+     "x": -1.8,
+     "y": -0.84,
+     "z": 0.53,
+     "wheel": "truck_twin",
+     "steer": false
+    }
+   ],
+   "lamps": {
+    "head": [
+     [
+      5.03,
+      0.85,
+      0.83
+     ],
+     [
+      5.03,
+      -0.85,
+      0.83
+     ]
+    ],
+    "tail": [
+     [
+      -4.99,
+      0.925,
+      0.75
+     ],
+     [
+      -4.99,
+      -0.925,
+      0.75
+     ]
+    ]
+   }
+  },
+  "artic_unit": {
+   "mesh": "SM_Traffic_artic_unit",
+   "triangles": [
+    8306,
+    2422,
+    766
+   ],
+   "box": {
+    "min": [
+     -2.95,
+     -1.69,
+     0.15
+    ],
+    "max": [
+     3.291,
+     1.69,
+     4.3
+    ]
+   },
+   "length": 6.24,
+   "width": 2.5,
+   "width_mirrors": 3.38,
+   "height": 4.3,
+   "wheels": [
+    {
+     "x": 1.6,
+     "y": 1.0,
+     "z": 0.53,
+     "wheel": "truck",
+     "steer": true
+    },
+    {
+     "x": 1.6,
+     "y": -1.0,
+     "z": 0.53,
+     "wheel": "truck",
+     "steer": true
+    },
+    {
+     "x": -2.2,
+     "y": 0.84,
+     "z": 0.53,
+     "wheel": "truck_twin",
+     "steer": false
+    },
+    {
+     "x": -2.2,
+     "y": -0.84,
+     "z": 0.53,
+     "wheel": "truck_twin",
+     "steer": false
+    }
+   ],
+   "lamps": {
+    "head": [
+     [
+      3.08,
+      0.85,
+      0.83
+     ],
+     [
+      3.08,
+      -0.85,
+      0.83
+     ]
+    ],
+    "tail": [
+     [
+      -2.93,
+      0.75,
+      0.75
+     ],
+     [
+      -2.93,
+      -0.75,
+      0.75
+     ]
+    ]
+   },
+   "kingpin_x": -1.85
+  },
+  "artic_trailer": {
+   "mesh": "SM_Traffic_artic_trailer",
+   "triangles": [
+    3810,
+    1690,
+    682
+   ],
+   "box": {
+    "min": [
+     -6.868,
+     -1.3,
+     0.15
+    ],
+    "max": [
+     6.825,
+     1.3,
+     4.009
+    ]
+   },
+   "length": 13.69,
+   "width": 2.55,
+   "width_mirrors": 2.6,
+   "height": 4.01,
+   "wheels": [
+    {
+     "x": -5.45,
+     "y": 0.95,
+     "z": 0.535,
+     "wheel": "trailer",
+     "steer": false
+    },
+    {
+     "x": -5.45,
+     "y": -0.95,
+     "z": 0.535,
+     "wheel": "trailer",
+     "steer": false
+    },
+    {
+     "x": -4.14,
+     "y": 0.95,
+     "z": 0.535,
+     "wheel": "trailer",
+     "steer": false
+    },
+    {
+     "x": -4.14,
+     "y": -0.95,
+     "z": 0.535,
+     "wheel": "trailer",
+     "steer": false
+    },
+    {
+     "x": -2.83,
+     "y": 0.95,
+     "z": 0.535,
+     "wheel": "trailer",
+     "steer": false
+    },
+    {
+     "x": -2.83,
+     "y": -0.95,
+     "z": 0.535,
+     "wheel": "trailer",
+     "steer": false
+    }
+   ],
+   "lamps": {
+    "tail": [
+     [
+      -6.79,
+      0.925,
+      0.75
+     ],
+     [
+      -6.79,
+      -0.925,
+      0.75
+     ]
+    ]
+   },
+   "kingpin_x": 5.2
+  },
+  "tractor": {
+   "mesh": "SM_Traffic_tractor",
+   "triangles": [
+    27948,
+    3248,
+    500
+   ],
+   "box": {
+    "min": [
+     -2.72,
+     -1.332,
+     0.25
+    ],
+    "max": [
+     2.992,
+     1.332,
+     3.62
+    ]
+   },
+   "length": 5.71,
+   "width": 2.45,
+   "width_mirrors": 2.66,
+   "height": 3.62,
+   "wheels": [
+    {
+     "x": 1.65,
+     "y": 0.92,
+     "z": 0.72,
+     "wheel": "tractor_front",
+     "steer": true
+    },
+    {
+     "x": 1.65,
+     "y": -0.92,
+     "z": 0.72,
+     "wheel": "tractor_front",
+     "steer": true
+    },
+    {
+     "x": -1.15,
+     "y": 0.95,
+     "z": 0.93,
+     "wheel": "tractor_rear",
+     "steer": false
+    },
+    {
+     "x": -1.15,
+     "y": -0.95,
+     "z": 0.93,
+     "wheel": "tractor_rear",
+     "steer": false
+    }
+   ],
+   "lamps": {
+    "head": [
+     [
+      2.441,
+      0.35,
+      1.64
+     ],
+     [
+      2.441,
+      -0.35,
+      1.64
+     ]
+    ],
+    "tail": [
+     [
+      -2.172,
+      0.95,
+      1.28
+     ],
+     [
+      -2.172,
+      -0.95,
+      1.28
+     ]
+    ]
+   },
+   "hitch_x": -2.25
+  },
+  "tractor_trailer": {
+   "mesh": "SM_Traffic_tractor_trailer",
+   "triangles": [
+    2284,
+    300,
+    132
+   ],
+   "box": {
+    "min": [
+     -3.156,
+     -1.225,
+     0.0
+    ],
+    "max": [
+     4.124,
+     1.225,
+     2.85
+    ]
+   },
+   "length": 7.28,
+   "width": 2.45,
+   "width_mirrors": 2.45,
+   "height": 2.85,
+   "wheels": [
+    {
+     "x": -0.95,
+     "y": 0.92,
+     "z": 0.52,
+     "wheel": "farm_trailer",
+     "steer": false
+    },
+    {
+     "x": -0.95,
+     "y": -0.92,
+     "z": 0.52,
+     "wheel": "farm_trailer",
+     "steer": false
+    },
+    {
+     "x": 0.1,
+     "y": 0.92,
+     "z": 0.52,
+     "wheel": "farm_trailer",
+     "steer": false
+    },
+    {
+     "x": 0.1,
+     "y": -0.92,
+     "z": 0.52,
+     "wheel": "farm_trailer",
+     "steer": false
+    }
+   ],
+   "lamps": {},
+   "hitch_x": 4.1
+  }
+ },
+ "wheels": {
+  "bus": {
+   "mesh": "SM_TrafficWheel_bus",
+   "r": 0.53,
+   "w": 0.3,
+   "triangles": [
+    4774,
+    810,
+    206
+   ]
+  },
+  "farm_trailer": {
+   "mesh": "SM_TrafficWheel_farm_trailer",
+   "r": 0.52,
+   "w": 0.42,
+   "triangles": [
+    2492,
+    252,
+    56
+   ]
+  },
+  "tractor_front": {
+   "mesh": "SM_TrafficWheel_tractor_front",
+   "r": 0.72,
+   "w": 0.5,
+   "triangles": [
+    7242,
+    910,
+    222
+   ]
+  },
+  "tractor_rear": {
+   "mesh": "SM_TrafficWheel_tractor_rear",
+   "r": 0.93,
+   "w": 0.6,
+   "triangles": [
+    7970,
+    1030,
+    222
+   ]
+  },
+  "trailer": {
+   "mesh": "SM_TrafficWheel_trailer",
+   "r": 0.535,
+   "w": 0.385,
+   "triangles": [
+    4454,
+    682,
+    206
+   ]
+  },
+  "truck": {
+   "mesh": "SM_TrafficWheel_truck",
+   "r": 0.53,
+   "w": 0.315,
+   "triangles": [
+    4454,
+    682,
+    206
+   ]
+  },
+  "truck_twin": {
+   "mesh": "SM_TrafficWheel_truck_twin",
+   "r": 0.53,
+   "w": 0.615,
+   "triangles": [
+    7438,
+    1098,
+    302
+   ]
+  },
+  "van": {
+   "mesh": "SM_TrafficWheel_van",
+   "r": 0.345,
+   "w": 0.215,
+   "triangles": [
+    3964,
+    740,
+    174
+   ]
+  },
+  "van_alloy": {
+   "mesh": "SM_TrafficWheel_van_alloy",
+   "r": 0.345,
+   "w": 0.215,
+   "triangles": [
+    4110,
+    838,
+    206
+   ]
+  }
+ },
+ "hand_lods": [
+  0.25,
+  0.06
+ ]
+}

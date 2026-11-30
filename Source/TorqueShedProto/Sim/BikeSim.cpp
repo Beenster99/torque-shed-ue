@@ -73,6 +73,21 @@ const double CLUTCH_LET_OUT = 0.35;
 const double CLUTCH_BITE = 25.0;
 // The rider's pull on the bars with their weight right back, on the road (N m of pitch, front up).
 const double PITCH_HAUL = 190.0;
+// [wheelies, beenster Nov 30: "it only seems to be naked and sports bikes that can do this. Most bikes can
+// wheelie in real life"] The adventure, cruiser, classic and cafe bikes sat at the tipping point flat out with
+// the weight right back, the front just touching (their road tyres grip less than the sports rubber, and they're
+// longer and heavier). The rider's haul to get the front up is sized to the bike: PITCH_LIFT for a 345 kg
+// (with rider), 1.45 m bike, by the square of mass x wheelbase against that. It's only there with the throttle
+// open and the bike near upright, and it fades out from PITCH_LIFT_FROM to PITCH_LIFT_FROM + PITCH_LIFT_FADE of
+// pitch (the haul gets the front up; holding it there is the throttle and the rider's weight, as before, so a
+// heavy bike isn't flung over).
+const double PITCH_LIFT = 600.0;
+const double PITCH_LIFT_REF = 345.0 * 1.45;
+const double PITCH_LIFT_FROM = DegToRad(8.0);
+const double PITCH_LIFT_FADE = DegToRad(12.0);
+// A clutch-up: the lever let out on high revs, the engine's flywheel gives up its spin to the back wheel as the
+// revs are pulled down (kg m^2 of crank and clutch per N m of the engine's peak torque).
+const double FLYWHEEL_PER_NM = 0.0005;
 const double NEUTRAL_FIND_SPEED = 2.0;
 // In neutral the engine spins only itself: it makes this share of its torque to do it (fuel, heat).
 const double FREE_REV_LOAD = 0.12;
@@ -815,6 +830,7 @@ void BikeSim::UpdateEngine(double Delta)
 		}
 	}
 
+	ClutchKick = 0.0;
 	if (InNeutral || Clutch > 0.0)
 	{
 		if (EngineOn)
@@ -830,7 +846,11 @@ void BikeSim::UpdateEngine(double Delta)
 				// (or launch revs, pulling away), so they meet it by the time it's all the way out.
 				const double Launch = Lerp(IdleRpm, Build.PeakTorqueRpm * 0.75, ThrottleEff);
 				const double Meet = WheelRpm >= ClutchRpm ? WheelRpm : std::max(Launch, WheelRpm);
+				const double Was = Rpm;
 				Rpm = Lerp(Rpm, std::max(Meet, IdleRpm), 1.0 - std::exp(-CLUTCH_BITE * Drive * Delta));
+				// [wheelies, Nov 30] The flywheel's spin, given up as the revs are pulled down (a clutch-up).
+				const double Spun = std::max(Was - Rpm, 0.0) * TAU / 60.0 / std::max(Delta, 1e-4);
+				ClutchKick = std::min(FLYWHEEL_PER_NM * Build.PeakTorque * Spun, 3.0 * Build.PeakTorque);
 			}
 		}
 	}
@@ -929,6 +949,7 @@ void BikeSim::UpdateEngine(double Delta)
 		// The clutch in, or biting as it comes out: only its share of the pull gets through.
 		Made *= Lerp(FREE_REV_LOAD, 1.0, Drive);
 		EngineNm *= Drive;
+		EngineNm += ClutchKick * Traction;
 	}
 	if (!EngineOn)
 	{
@@ -1552,7 +1573,15 @@ void BikeSim::ApplyRiderBalance(double Delta)
 	// ([r158 climb] Within 0.15 of the middle it's exactly as before, 150 N m x the shift: a stick resting a
 	// touch back, or a robot's shift that isn't quite 0, can't lift the front any more than it used to.)
 	double PitchTau = -BodyShift * (AnyContact ? (BodyShift < 0.0 ? 150.0 : 60.0) : 220.0);
-	if (AnyContact && BodyShift < -0.15) PitchTau = std::max(PitchTau, PITCH_HAUL * Clamp((-BodyShift - 0.15) / 0.35, 0.0, 1.0));
+	if (AnyContact && BodyShift < -0.15)
+	{
+		// [wheelies, Nov 30] See PITCH_LIFT: sized to the bike, and faded once the front's up.
+		const double Ask = Clamp((-BodyShift - 0.15) / 0.35, 0.0, 1.0);
+		const double Size = Build.TotalMass * Build.Wheelbase / PITCH_LIFT_REF;
+		const double Fade = Clamp(1.0 - (PitchAngle - RoadPitch - PITCH_LIFT_FROM) / PITCH_LIFT_FADE, 0.0, 1.0);
+		const double Open = Clamp((ThrottleEff - 0.3) / 0.4, 0.0, 1.0) * Clamp(1.0 - (std::fabs(LeanAngle) - DegToRad(10.0)) / DegToRad(10.0), 0.0, 1.0);
+		PitchTau = std::max(PitchTau, std::max(PITCH_HAUL, PITCH_LIFT * Size * Size * Open) * Fade * Ask);
+	}
 	const double PitchRate = AngularVelocity.Dot(Right);
 	if (!AnyContact)
 	{

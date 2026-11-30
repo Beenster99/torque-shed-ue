@@ -3279,11 +3279,13 @@ int RidePlan::JoinedOn(const JoinSet& Set, int Which, const P2& At, const P2& Le
 	return -1;
 }
 
-double RidePlan::JoinedHeightFrom(const JoinSet& Set, int Which, const P2& At, double Y, int Firm, double FirmBy) const
+double RidePlan::JoinedHeightFrom(const JoinSet& Set, int Which, const P2& At, double Y, int Firm, double FirmBy, const P2* RowAt) const
 {
 	// (as JoinedHeight: the ride's road first, then whichever other road is nearest)
 	if (Which <= 0) return Y;
-	if (WholeNear(Which, At)) return Y;   // [smooth junctions stage 3]
+	// ([stage 7] near a whole junction as its row is, every point across it alike: a row cut across by WholeNear's reach
+	// settled on one side and not the other, a 10 cm sliver, Milton Keynes)
+	if (WholeNear(Which, RowAt != nullptr ? *RowAt : At)) return Y;   // [smooth junctions stage 3]
 	if (!Set.Holds(At)) return JoinedHeight(Which, At, Y);
 	for (int Pass = 0; Pass < 2; ++Pass)
 	{
@@ -3458,6 +3460,9 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 		Portal[3] = {0.34f, 0.33f, 0.3f}, Grass[3] = {0.088f, 0.105f, 0.04f};
 	static constexpr float Yellow[3] = {0.78f, 0.52f, 0.03f};   // [OSM stage 5D] no-parking lines
 	static constexpr double YellowReach = 12.0;
+	// [road edges, Nov 30] (the edge lines' paint: the same white as Paint, so the rule checker reads it as paint, but its
+	// own array, so Put knows it for its wear)
+	static constexpr float EdgePaint[3] = {0.83f, 0.83f, 0.75f};
 	static constexpr float RedLine[3] = {0.55f, 0.04f, 0.03f};   // [OSM stage 5D] no stopping
 	static constexpr float KerbStone[3] = {0.16f, 0.16f, 0.15f}, Paving[3] = {0.12f, 0.118f, 0.11f};   // [OSM stage 5D]
 	static constexpr double BayDeepest = 2.0, BayLong = 6.0;       // marked parking bays (m)
@@ -3590,7 +3595,12 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			FirmAt = R.At;
 			FirmOn = JoinedOn(Joins, Which, R.At, R.Left, FirmBy);
 		}
-		return JoinedHeightFrom(Joins, Which, At, Y, WholeJunctions ? FirmOn : -1, FirmBy);
+#if defined(_MSC_VER)
+		static const bool RowNearOld = false;
+#else
+		static const bool RowNearOld = std::getenv("WHOLE_NEARSPANOLD") != nullptr;
+#endif
+		return JoinedHeightFrom(Joins, Which, At, Y, WholeJunctions ? FirmOn : -1, FirmBy, RowNearOld ? nullptr : &R.At);
 	};
 	// [places stage 2] The pull-offs made for places near this bit of road (drawn at its end; no grass
 	// shoulder where one runs along it).
@@ -3677,14 +3687,19 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 		const double Inside = std::clamp(-Tilt / 0.03, 0.0, 1.0), Outside = std::clamp(Tilt / 0.03, 0.0, 1.0);
 		return float(0.9 * Edge * (0.8 + 0.2 * Inside - 0.3 * Outside));
 	};
-	const auto Put = [&Into, &Out, &Settle, &AlongBase, &StandsAt, CircuitTrack](const Row& R, double Off, double Lift, const float* Colour)
+	// [road edges, Nov 30] (beenster: "B roads often have a white line on each side, although this is often very faded
+	// or patchy". How worn this bit of road's white lines are, 0 fresh .. 1 almost gone: the centre's and the edges'.
+	// The paint's vertex alpha carries one less it (the puddles read alpha only on the tarmac) and M_RideRoad wears
+	// the paint away in patches by it, the tarmac's scan showing through)
+	double PaintWear[2] = {0.0, 0.0};
+	const auto Put = [&Into, &Out, &Settle, &AlongBase, &StandsAt, &PaintWear, CircuitTrack](const Row& R, double Off, double Lift, const float* Colour)
 	{
 		// (Off is to the left of the middle)
 		RideMesh& M = *Into;
 		if (&M == &Out)
 		{
 			M.Alpha.resize(M.Vertices(), 1.0f);
-			M.Alpha.push_back(StandsAt(R, Off));
+			M.Alpha.push_back(Colour == EdgePaint ? float(1.0 - PaintWear[1]) : Colour == Paint ? float(1.0 - PaintWear[0]) : StandsAt(R, Off));
 			// [circuits, build 169] (a circuit's track: its UV1 metres to the left of the racing line, and how hard
 			// riders brake there, for M_RideRoad's rubbered line and braking marks; 1000 where none)
 			if (CircuitTrack)
@@ -4339,6 +4354,20 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			Gravel = Mine->Gravel;
 			Setts = Mine->Setts;
 		}
+		{
+			// [road edges, Nov 30] (the lines' wear by the road's class: an A road's kept up, a B road's and a lane's
+			// faded; in stretches of about 120 m, by the place (the same whichever way it is ridden), one in five
+			// freshly painted and the rest anywhere from a little to very worn)
+			const RoadFact* WearFact = Which == 0 ? FactAt((A.Along + B.Along) * 0.5) : nullptr;
+			const std::string WearClass = WearFact != nullptr ? WearFact->Class : (Which != 0 && Mine != nullptr && Mine->Edge >= 0 ? Area.Roads.ClassOf(Mine->Edge) : std::string());
+			const double WearBase = WearClass == "motorway" ? 0.1 : WearClass == "trunk" || WearClass == "primary" ? 0.25 : WearClass == "secondary" ? 0.55 : 0.62;
+			const P2 WearMid = (A.At + B.At) * 0.5;
+			const double WearX = std::floor(WearMid.X / 120.0), WearZ = std::floor(WearMid.Z / 120.0);
+			const double WearFresh = RideSceneBits::Chance(WearX, WearZ, 131), WearSpread = RideSceneBits::Chance(WearX, WearZ, 132);
+			const double WearEdge = WearFresh < 0.2 ? WearBase * 0.25 : std::clamp(WearBase * (0.7 + 0.7 * WearSpread), 0.0, 0.92);
+			PaintWear[1] = WearEdge;
+			PaintWear[0] = WearEdge * 0.45;   // (the centre line repainted more often, and needed to read)
+		}
 		// ([paint, Nov 18] beenster: "paint the roads with lines": the lines are no longer strips laid 1.5 cm over
 		// the road but painted into its tarmac, the tarmac cut where each one runs and that piece drawn in
 		// the paint's colour, flush, so nothing stands proud (the bike rides over them flat) and nothing is
@@ -4474,7 +4503,10 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			// ([OSM stage 5D] none along a town street's kerbs)
 			// ([junction priority] nor any of the ride's own lines across a through road it gives way to)
 			const bool AcrossThrough = Which == 0 && (LinesStopAt(A.Along) || LinesStopAt(B.Along));
-			if (Half >= 2.95 && !(StreetRow[K] != 0 && StreetRow[K + 1] != 0) && !AcrossThrough)
+			// ([road edges, Nov 30] and on a B road down to 5 m wide, where the map has it narrower than the rule's 6 m)
+			const bool BRoad = Which == 0 ? (FactAt((A.Along + B.Along) * 0.5) != nullptr && FactAt((A.Along + B.Along) * 0.5)->Class == "secondary")
+				: (Mine != nullptr && Mine->Edge >= 0 && Area.Roads.ClassOf(Mine->Edge) == "secondary");
+			if ((Half >= 2.95 || (BRoad && Half >= 2.5)) && !(StreetRow[K] != 0 && StreetRow[K + 1] != 0) && !AcrossThrough)
 			{
 				for (double Side : {1.0, -1.0})
 				{
@@ -4485,7 +4517,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 					// ([road rulebook D6] 1012.1: 100 mm wide, its outer side 225 mm in from the edge as seen, past the worn grass)
 					const double In = RoadX::EdgeWorn + RoadX::EdgeLineIn + RoadX::EdgeLineHalfWidth;
 					const double Ia = Hard ? A.Half - A.Shoulder : A.Half - In, Ib = Hard ? B.Half - B.Shoulder : B.Half - In, W = Hard ? 0.1 : RoadX::EdgeLineHalfWidth;
-					AlongEdge(Side, 0.0, 1.0, Ia, Ib, W, Paint);
+					AlongEdge(Side, 0.0, 1.0, Ia, Ib, W, Hard ? Paint : EdgePaint);
 				}
 			}
 			// [OSM stage 5D] Double yellow lines along a town street's kerbs near a junction (no parking
@@ -4910,8 +4942,41 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			const float* Edge = TownEdge ? Verge : VergeGrass;
 			const bool Street = StreetRow[K] != 0 && StreetRow[K + 1] != 0 && !A.Deck && !B.Deck;
 			// [roundabouts round 3] (the narrow gaps by a ring filled with tarmac, a hair under both roads)
-			if (Fill[0][0] > 0.0) Strip(A, B, A.Half + Fill[0][0], A.Half - 0.05, B.Half + Fill[0][1], B.Half - 0.05, -0.004, -0.004, Tarmac);
-			if (Fill[1][0] > 0.0) Strip(A, B, -A.Half + 0.05, -A.Half - Fill[1][0], -B.Half + 0.05, -B.Half - Fill[1][1], -0.004, -0.004, Tarmac);
+			// ([smooth junctions stage 7] its far edge on the other road's surface there, not out along this road's own
+			// tilt: both roads fill the gap, and on a side slope their two fills crossed 10-50 cm apart under a
+			// splitter's hatching, 50-80 m2 of steps a ring, Newcastle, Scarborough, Skipton. WHOLE_GAPFILLOLD: as before)
+			#if defined(_MSC_VER)
+			static const bool GapFillOld = false;
+#else
+			static const bool GapFillOld = std::getenv("WHOLE_GAPFILLOLD") != nullptr;
+#endif
+			const auto FillLift = [&](const Row& R, double Off)
+			{
+				if (GapFillOld) return -0.004;
+				const P2 At = R.At + R.Left * Off;
+				NearOpts Oth;
+				Oth.NotRoad = Which;
+				Oth.NoDecks = true;
+				Oth.NoBores = true;
+				NearHit Hit;
+				if (!NearestOf(At.X, At.Z, Oth, Hit) || Hit.Dist > Hit.Half + 0.5) return -0.004;
+				const double Theirs = Hit.Which == 0 ? Hit.Height + Hit.Cross : JoinedHeight(Hit.Which, At, Hit.Height + Hit.Cross);
+				const double Own = Settle(R, At, R.Height + RoadLine::CrossHeight(Off, R.Half, R.Bank));
+				const double D = Theirs - Own;
+				return std::fabs(D) < 1.0 ? D - 0.012 : -0.004;
+			};
+			for (int Sd = 0; Sd < 2; ++Sd)
+			{
+				if (Fill[Sd][0] <= 0.0) continue;
+				const double Sg = Sd == 0 ? 1.0 : -1.0;
+				const double Oa = Sg * (A.Half + Fill[Sd][0]), Ob = Sg * (B.Half + Fill[Sd][1]), Ia = Sg * (A.Half - 0.05), Ib = Sg * (B.Half - 0.05);
+				RideMesh& M = *Into;
+				const uint32_t V = uint32_t(M.Vertices());
+				// (left to right, as Strip: the greater offset first)
+				if (Sd == 0) { Put(A, Oa, FillLift(A, Oa), Tarmac); Put(A, Ia, -0.004, Tarmac); Put(B, Ob, FillLift(B, Ob), Tarmac); Put(B, Ib, -0.004, Tarmac); }
+				else { Put(A, Ia, -0.004, Tarmac); Put(A, Oa, FillLift(A, Oa), Tarmac); Put(B, Ib, -0.004, Tarmac); Put(B, Ob, FillLift(B, Ob), Tarmac); }
+				M.Idx.insert(M.Idx.end(), {V, V + 1, V + 2, V + 1, V + 3, V + 2});
+			}
 			// [roundabouts 156] (a painted splitter island over that gap: drawn below, once the whole road's are known)
 			for (int Sd = 0; Sd < 2; ++Sd)
 				if (Splitter[Sd] && Fill[Sd][0] > 0.0) Splits.push_back({K, Sd, A, B, Fill[Sd][0], Fill[Sd][1]});
@@ -4977,6 +5042,19 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 						const double F = std::floor(At * 0.8), T = At * 0.8 - F, E = T * T * (3.0 - 2.0 * T);
 						return RideSceneBits::Chance(double(Which * 2 + Sd), F, Salt) * (1.0 - E) + RideSceneBits::Chance(double(Which * 2 + Sd), F + 1.0, Salt) * E;
 					};
+#if defined(_MSC_VER)
+					static const bool EdgeSettleOld = false;
+#else
+					static const bool EdgeSettleOld = std::getenv("WHOLE_EDGESETTLEOLD") != nullptr;
+#endif
+					// (only where this bit's edge settles onto another road at either end: elsewhere nothing to take)
+					bool EdgeSettles = false;
+					if (!EdgeSettleOld && Which > 0)
+						for (const Row* Q : {&A, &B})
+						{
+							const double Off = S * Q->Half, Base = Q->Height + RoadLine::CrossHeight(Off, Q->Half, Q->Bank);
+							EdgeSettles = EdgeSettles || std::fabs(Settle(*Q, Q->At + Q->Left * Off, Base) - Base) > 1e-4;
+						}
 					const int Steps = std::max(1, int(std::ceil((Sb.Along - Sa.Along) / 1.5)));
 					for (int St = 0; St < Steps; ++St)
 					{
@@ -4984,10 +5062,43 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 						const double C0 = 0.12 + 0.2 * Wob(R0.Along, 91) * Wob(R0.Along * 2.3, 92), C1 = 0.12 + 0.2 * Wob(R1.Along, 91) * Wob(R1.Along * 2.3, 92);
 						const double L0 = 0.3 + 0.25 * Wob(R0.Along, 93), L1 = 0.3 + 0.25 * Wob(R1.Along, 93);
 						// (offsets out from the edge, as the band runs left to right on this side)
+						// ([smooth junctions stage 7] each point's settling onto the roads it joins taken as the tarmac's own is, straight
+						// between this bit's two rows, not worked out afresh at each 1.5 m: near a junction the worn edge stood 1-4 cm
+						// over the tarmac it lies on, 2-4 m2 a junction round the map's roundabouts not drawn round, Milton Keynes.
+						// WHOLE_EDGESETTLEOLD: as before)
+						const auto Corr = [&](const Row& Rw, double Off)
+						{
+							if (EdgeSettleOld || !EdgeSettles || B.Along - A.Along < 1e-6) return 0.0;
+							const double U = std::clamp((Rw.Along - A.Along) / (B.Along - A.Along), 0.0, 1.0);
+							const auto Gap = [&](const Row& Q)
+							{
+								const double Base = Q.Height + RoadLine::CrossHeight(Off, Q.Half, Q.Bank);
+								return Settle(Q, Q.At + Q.Left * Off, Base) - Base;
+							};
+							return Gap(A) + (Gap(B) - Gap(A)) * U - Gap(Rw);
+						};
 						const auto Band = [&](double From0, double To0, double From1, double To1, double LiftFrom, double LiftTo, const float* ColFrom, const float* ColTo)
 						{
-							if (S > 0.0) Graded(R0, R1, R0.Half + To0, R0.Half + From0, R1.Half + To1, R1.Half + From1, LiftTo, LiftFrom, ColTo, ColFrom);
-							else Graded(R0, R1, -R0.Half - From0, -R0.Half - To0, -R1.Half - From1, -R1.Half - To1, LiftFrom, LiftTo, ColFrom, ColTo);
+							if (EdgeSettleOld)
+							{
+								if (S > 0.0) Graded(R0, R1, R0.Half + To0, R0.Half + From0, R1.Half + To1, R1.Half + From1, LiftTo, LiftFrom, ColTo, ColFrom);
+								else Graded(R0, R1, -R0.Half - From0, -R0.Half - To0, -R1.Half - From1, -R1.Half - To1, LiftFrom, LiftTo, ColFrom, ColTo);
+								return;
+							}
+							const double Ta0 = S * (R0.Half + To0), Fa0 = S * (R0.Half + From0), Ta1 = S * (R1.Half + To1), Fa1 = S * (R1.Half + From1);
+							RideMesh& M = *Into;
+							const uint32_t V = uint32_t(M.Vertices());
+							if (S > 0.0)
+							{
+								Put(R0, Ta0, LiftTo + Corr(R0, Ta0), ColTo); Put(R0, Fa0, LiftFrom + Corr(R0, Fa0), ColFrom);
+								Put(R1, Ta1, LiftTo + Corr(R1, Ta1), ColTo); Put(R1, Fa1, LiftFrom + Corr(R1, Fa1), ColFrom);
+							}
+							else
+							{
+								Put(R0, Fa0, LiftFrom + Corr(R0, Fa0), ColFrom); Put(R0, Ta0, LiftTo + Corr(R0, Ta0), ColTo);
+								Put(R1, Fa1, LiftFrom + Corr(R1, Fa1), ColFrom); Put(R1, Ta1, LiftTo + Corr(R1, Ta1), ColTo);
+							}
+							M.Idx.insert(M.Idx.end(), {V, V + 1, V + 2, V + 1, V + 3, V + 2});
 						};
 						// (beenster, build 148: no border strip. The tarmac runs right to its edge and the grass
 						// comes over it: one band from C in on the tarmac to L out, its colour running from the
@@ -5636,6 +5747,28 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			for (int S = 0; S < Segs && !StreetCorner && !InRingMouth; ++S)
 			{
 				if (SegOpen[S]) continue;
+				// ([smooth junctions stage 7] none where its grass would lie on a road's tarmac, the main road's own beyond a
+				// sharp mouth or another's: 1-10 cm over it, 3-6 m2 a junction, Plymouth, Telford. WHOLE_CORNERONTAROLD: as before)
+				{
+#if defined(_MSC_VER)
+					static const bool CornerOnTarOld = false;
+#else
+					static const bool CornerOnTarOld = std::getenv("WHOLE_CORNERONTAROLD") != nullptr;
+#endif
+					if (!CornerOnTarOld)
+					{
+						NearOpts AnyRoad;
+						AnyRoad.NoDecks = true;
+						AnyRoad.NoBores = true;
+						bool OnTar = false;
+						for (const P2& Q : {(CurveMid[S] + CurveMid[S + 1]) * 0.5, (CurveOut[S] + CurveOut[S + 1]) * 0.5, CurveMid[S], CurveMid[S + 1]})
+						{
+							NearHit Hit;
+							OnTar = OnTar || (NearestOf(Q.X, Q.Z, AnyRoad, Hit) && Hit.Dist < Hit.Half - 0.05 && std::fabs(Hit.Height - CurveH[S]) < 1.5);
+						}
+						if (OnTar) continue;
+					}
+				}
 				// (as two triangles, each made to face up: on a tight curve the four points may not lie in order)
 				const P3 In0 = At3(CurveAt[S], CurveH[S]), In1 = At3(CurveAt[S + 1], CurveH[S + 1]), Mid0 = At3(CurveMid[S], CurveH[S] - ShoulderDip), Mid1 = At3(CurveMid[S + 1], CurveH[S + 1] - ShoulderDip),
 					Out0 = At3(CurveOut[S], CurveH[S] - ShoulderDrop), Out1 = At3(CurveOut[S + 1], CurveH[S + 1] - ShoulderDrop);
@@ -5892,9 +6025,38 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 	if (!Out.Uv1.empty()) Out.Uv1.resize(Out.Vertices() * 2, 1e3f);   // ([circuits, build 169] and the racing line's, 1000 none)
 	// [road edges, Nov 18] The country shoulders' turf, as the land draws its own ground: the land's colour
 	// there, its UVs the world's metres over 8.
+	std::unordered_map<long long, std::array<float, 3>> Colours;
+	// [road edges, Nov 30] (beenster on 176 near Fenstanton: "the fade through is far too visible, poorly matched on
+	// colour". The grass M_RideRoad draws over the road's worn edge was always the plain lawn's, a bright green
+	// strip between the grey tarmac and a field the land draws gold, straw or olive by its cover. Now each vertex of
+	// that band (its colour on the verge's key line, Verge to VergeGrass, the whole junctions' and rings' too)
+	// carries the land's own colour there, relative to plain grass's (as M_RideLandScan tints by it): red and blue
+	// in UV1, green over 4 in its alpha (which only the tarmac's puddles read). M_RideRoad grades the grass by it
+	// exactly as the land does, so the road's grass and the field's meet unseen.)
+	{
+		static constexpr float VergeFrom[3] = {0.072f, 0.078f, 0.045f}, VergeTo[3] = {0.10f, 0.16f, 0.03f};
+		static constexpr double PlainGrass[3] = {0.10616, 0.16364, 0.03026};   // (lin(92, 112, 52): M_RideLandScan's plain grass)
+		const double VSpan[3] = {VergeTo[0] - VergeFrom[0], VergeTo[1] - VergeFrom[1], VergeTo[2] - VergeFrom[2]};
+		const double VSpan2 = VSpan[0] * VSpan[0] + VSpan[1] * VSpan[1] + VSpan[2] * VSpan[2];
+		const size_t VergeVerts = Out.Vertices();
+		for (size_t Vi = 0; Vi < VergeVerts && Out.Col.size() >= VergeVerts * 3; ++Vi)
+		{
+			const float* Vc = &Out.Col[Vi * 3];
+			const double Tv = ((Vc[0] - VergeFrom[0]) * VSpan[0] + (Vc[1] - VergeFrom[1]) * VSpan[1] + (Vc[2] - VergeFrom[2]) * VSpan[2]) / VSpan2;
+			if (Tv < -0.05 || Tv > 1.05) continue;
+			const double Ex = Vc[0] - (VergeFrom[0] + VSpan[0] * Tv), Ey = Vc[1] - (VergeFrom[1] + VSpan[1] * Tv), Ez = Vc[2] - (VergeFrom[2] + VSpan[2] * Tv);
+			if (Ex * Ex + Ey * Ey + Ez * Ez > 0.003 * 0.003) continue;
+			if (Out.Alpha.size() < VergeVerts) Out.Alpha.resize(VergeVerts, 1.0f);
+			if (Out.Uv1.size() < VergeVerts * 2) Out.Uv1.resize(VergeVerts * 2, 1e3f);
+			float CoverHere[3] = {0.0f, 0.0f, 0.0f};
+			LandColourDrawnAt(Out.OriginX + double(Out.Pos[Vi * 3]), Out.OriginZ + double(Out.Pos[Vi * 3 + 2]), CoverHere, &Colours);
+			Out.Uv1[Vi * 2] = float(std::clamp(double(CoverHere[0]) / PlainGrass[0], 0.05, 8.0));
+			Out.Uv1[Vi * 2 + 1] = float(std::clamp(double(CoverHere[2]) / PlainGrass[2], 0.05, 8.0));
+			Out.Alpha[Vi] = float(std::clamp(double(CoverHere[1]) / PlainGrass[1] * 0.25, 0.0, 1.0));
+		}
+	}
 	if (TurfMesh->Vertices() > 0)
 	{
-		std::unordered_map<long long, std::array<float, 3>> Colours;
 		RideMesh& T = *TurfMesh;
 		for (size_t V = 0; V < T.Vertices(); ++V)
 		{

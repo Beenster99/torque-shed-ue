@@ -7,6 +7,7 @@
 // (full sim), 0.6 (the game's default) and 1. With the Flick each bike gets and the style it's taken for.
 //
 //     build/simtest/handling_test [--only STYLE] [--bike ID] [--mph 40|60|90] [--realism 0|0.6|1] [--steer-rate-x K] [--flick-x K]
+//     build/simtest/handling_test --wheelie [--only STYLE] [--bike ID]   (how far each bike lifts its front; WTRACE=1 traces)
 // (HTRACE=1 in the environment prints each flick as it goes.)
 #include "BikeLayout.h"
 #include "BikeRideSpec.h"
@@ -177,6 +178,77 @@ Flick Measure(const BikeSpec& S, double Assist, double V, double Hold, double St
 	if (F.T > 0.0) F.Avg = 60.0 / F.T;
 	return F;
 }
+// [wheelies, beenster 30 Nov 2026: "only naked and sports bikes can do this. Most bikes can wheelie in real
+// life"] --wheelie: every V2 bike as the shop sells it, every rider aid off: the most the front comes up (deg)
+// flat out from a standstill in first (sat in the middle, weight right back; Riding realism 0 and the game's
+// 0.6), and rolled on wide open from 10 mph in first and 20 mph in second with the weight right back.
+double WheelieRide(const BikeSpec& S, double Assist, double Shift, int Gear, double Mps, bool Dump = false)
+{
+	BikeSim Sim;
+	Sim.Setup(S);
+	Sim.Ray = FlatGround;
+	Sim.Place(V3(0.0, 0.0, 0.0), 0.0);
+	Sim.Assist = Assist;
+	Sim.AutoShift = Gear == 0;
+	for (int I = 0; I < 2 * 120; ++I) Sim.Step(Dt);
+	if (Gear > 0)
+	{
+		Sim.Gear = Gear;
+		for (int I = 0; I < 20 * 120 && Sim.Speed < Mps; ++I)
+		{
+			Sim.Throttle = std::clamp((Mps - Sim.Speed) * 0.3, 0.0, 0.35);
+			Sim.Step(Dt);
+		}
+	}
+	double Most = 0.0;
+	for (int I = 0; I < 4 * 120 && !Sim.IsCrashed; ++I)
+	{
+		Sim.ClutchIn = Dump && I < 120;   // a clutch-up: revs held on the lever for a second, then let go
+		Sim.Throttle = 1.0;
+		Sim.BodyShift = Shift;
+		Sim.Step(Dt);
+		Most = std::max(Most, Sim.PitchAngle * Deg);
+		if (std::getenv("WTRACE") && I == 0 && Gear == 0 && Shift < -0.5)
+			std::printf("    grip %.2f kpk %.3f comh %.3f comz %.3f wb %.3f mass %.0f rider %.0f inertia %.0f\n", S.TyreRear.GripTarmac, S.TyreRear.KappaPeak, S.ComHeight, S.ComOffset.z, S.Wheelbase, S.TotalMass, S.RiderMass, S.Inertia.x);
+		if (std::getenv("WTRACE") && Shift < -0.5 && (std::getenv("WDUMP") ? Dump : true) && I % 12 == 0)
+			std::printf("    g%d t %.1f %5.1f m/s gear %d rpm %5.0f pitch %5.1f kappa %.3f thr %.2f tc %.2f rear %5.0f front %5.0f drive %5.0f\n", Gear, I * Dt, Sim.Speed, Sim.Gear, Sim.Rpm,
+				Sim.PitchAngle * Deg, Sim.Wheels[1].Kappa, Sim.ThrottleNow(), Sim.TractionNow(), Sim.Wheels[1].Load, Sim.Wheels[0].Load, Sim.Wheels[1].DriveTorque);
+	}
+	return Sim.IsCrashed ? -Most : Most;
+}
+
+int Wheelies(const BikeLayout& Lay, const PartsDb& Db, const std::string& Only, const std::string& OnlyBike)
+{
+	std::printf("bike,style,hp,kg,wheelbase_mm,launch_sat_r0,clutchup_sat_r06,launch_back_r0,launch_back_r06,clutchup_back_r06,rollon1_back_r06,rollon2_back_r06,lifts\n");
+	int Bikes = 0, Lifts = 0;
+	for (const std::string& Id : Db.Ids("frame"))
+	{
+		const Json* Frame = Db.Find("frame", Id);
+		if (!Frame || !Frame->Get("v2")) continue;
+		const Json* Styles = Frame->Get("styles");
+		const std::string Style = Styles && !Styles->A.empty() ? Styles->A[0].S : std::string("naked");
+		if ((!Only.empty() && Style != Only) || (!OnlyBike.empty() && Id != OnlyBike)) continue;
+		const PartsMap Parts = Shop::SetPart(Lay, Shop::StockBuild(Lay, Style), Style, "frame", Id);
+		RideSpecInput In;
+		In.Parts = Parts;
+		BikeSpec S;
+		if (!RideSpec(Lay, In, S)) continue;
+		GameCurve(Lay, Parts, S);
+		S.TractionControl = false;
+		S.TractionStrength = S.LeanTraction = S.AntiWheelie = S.Stability = 0.0;
+		double PeakKw = 0.0;
+		for (double Rpm = S.IdleRpm; Rpm <= S.Redline; Rpm += 50.0) PeakKw = std::max(PeakKw, S.EngineTorque(Rpm) * Rpm * 6.2832 / 60.0 / 1000.0);
+		const double L0 = WheelieRide(S, 0.0, 0.0, 0, 0.0), DS = WheelieRide(S, 0.6, 0.0, 0, 0.0, true), L1 = WheelieRide(S, 0.0, -1.0, 0, 0.0), L2 = WheelieRide(S, 0.6, -1.0, 0, 0.0);
+		const double D2 = WheelieRide(S, 0.6, -1.0, 0, 0.0, true);
+		const double R1 = WheelieRide(S, 0.6, -1.0, 1, 4.5), R2 = WheelieRide(S, 0.6, -1.0, 2, 9.0);
+		const bool Up = std::fabs(L2) > 10.0 || std::fabs(R1) > 10.0 || std::fabs(D2) > 10.0;
+		++Bikes;
+		Lifts += Up ? 1 : 0;
+		std::printf("%s,%s,%.0f,%.0f,%.0f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%s\n", Id.c_str(), Style.c_str(), PeakKw * 1.341, S.TotalMass, S.Wheelbase * 1000.0, L0, DS, L1, L2, D2, R1, R2, Up ? "yes" : "NO");
+	}
+	std::printf("%d of %d V2 bikes lift the front (more than 10 deg, weight back, realism 0.6)\n", Lifts, Bikes);
+	return Bikes > 0 ? 0 : 1;
+}
 } // namespace
 
 int main(int Argc, char** Argv)
@@ -205,6 +277,9 @@ int main(int Argc, char** Argv)
 		std::printf("FAIL the catalogue with the V2 bikes didn't load under %s (%s)\n", R.c_str(), Error.c_str());
 		return 1;
 	}
+	bool WheelieRun = false;
+	for (int A = 1; A < Argc; ++A) WheelieRun |= std::strcmp(Argv[A], "--wheelie") == 0;
+	if (WheelieRun) return Wheelies(Lay, Db, Only, OnlyBike);
 	const double Speeds[3] = {40.0, 60.0, 90.0};
 	const double Assists[3] = {0.0, 0.6, 1.0};
 	std::printf("bike,style,detected,coherence,flick,mass_kg,wheelbase_mm,trail_mm,bar_mm,steer_rate,mph,realism,t_30_30_s,avg_dps,peak_dps,full_stick_peak_dps,full_stick_t_s,crashed\n");

@@ -25,6 +25,7 @@
 #include "World/TorqueRideWorld.h"
 #include "World/TorqueForecourtGarage.h"
 #include "World/TorqueTrains.h"   // [trains]
+#include "World/TorqueTraffic.h"   // [AI traffic]
 #include "World/TorqueFerry.h"
 #include "World/TorqueLevelCrossing.h"
 #include "Shed/TorquePartsComputer.h"
@@ -1099,7 +1100,8 @@ void ATorqueBikePawn::GatherOtherBikes()
 		Contacts->SetBoxes(Boxes);
 	}
 	// [trains] A train near the bike: its contacts made for it (a rider who meets a train is knocked off).
-	if (bRealRide && Sim && !Contacts && ATorqueTrains::AnyNear(GetWorld(), Sim->Position.x, Sim->Position.z, 60.0))
+	if (bRealRide && Sim && !Contacts && (ATorqueTrains::AnyNear(GetWorld(), Sim->Position.x, Sim->Position.z, 60.0)
+		|| ATorqueTraffic::AnyNear(GetWorld(), Sim->Position.x, Sim->Position.z, 60.0)))   // [AI traffic] (and a vehicle)
 	{
 		Contacts = MakeUnique<ContactWorld>();
 		Sim->Contacts = Contacts.Get();
@@ -1115,6 +1117,7 @@ void ATorqueBikePawn::GatherOtherBikes()
 	}
 	Contacts->Capsules.clear();
 	if (bRealRide && Sim) ATorqueTrains::Capsules(GetWorld(), Sim->Position.x, Sim->Position.y, Sim->Position.z, Contacts->Capsules);   // [trains] the trains' vehicles, moving
+	if (bRealRide && Sim) ATorqueTraffic::Capsules(GetWorld(), Sim->Position.x, Sim->Position.y, Sim->Position.z, Contacts->Capsules);   // [AI traffic] the traffic, moving (and the bikers, hooked)
 	// [co-op] Riders pass through each other (beenster, build 135: no clashing); -TorqueRiderCollide
 	// puts the other bikes back as solid, for checking the contacts.
 	static const bool bCollide = FParse::Param(FCommandLine::Get(), TEXT("TorqueRiderCollide"));
@@ -1374,8 +1377,20 @@ void ATorqueBikePawn::ReadInput(float Dt)
 			Acc += FMath::Sqrt(FMath::Square(Line[Ahead + 1].X - Line[Ahead].X) + FMath::Square(Line[Ahead + 1].Z - Line[Ahead].Z));
 			++Ahead;
 		}
-		const double Tx = Line[Ahead].X - P.x, Tz = Line[Ahead].Z - P.z;
 		const V3 Fwd = Sim->Basis.Z * -1.0;
+		// [178] (beenster, build 177: "he is riding down the centre of the road ... and he is not navigating around a
+		// roundabout - more like over it") On a Ride UK ride it steers for its own side of the road, on the lane line the
+		// traffic keeps, round a roundabout on the ring (TorqueTraffic::AimRider); else (a client, off the road) the route.
+		double AimX = Line[Ahead].X, AimZ = Line[Ahead].Z;
+		const double Flat = FMath::Max(FMath::Sqrt(Fwd.x * Fwd.x + Fwd.z * Fwd.z), 1e-6), Hx = Fwd.x / Flat, Hz = Fwd.z / Flat;
+		TorqueTraffic::RiderAim Lane;
+		const bool bLane = ATorqueTraffic::RobotAim(GetWorld(), P.x, P.z, Hx, Hz, Look, Lane);
+		if (bLane)
+		{
+			AimX = Lane.X;
+			AimZ = Lane.Z;
+		}
+		const double Tx = AimX - P.x, Tz = AimZ - P.z;
 		double Err = FMath::Atan2(-Tx, -Tz) - FMath::Atan2(-Fwd.x, -Fwd.z);
 		while (Err > PI) Err -= 2.0 * PI;
 		while (Err < -PI) Err += 2.0 * PI;
@@ -1405,6 +1420,10 @@ void ATorqueBikePawn::ReadInput(float Dt)
 			const double Brake = FMath::Max(0.8, 2.0 - 9.81 * Fall);
 			Corner = FMath::Min(Corner, FMath::Sqrt(9.81 * FMath::Tan(0.42) / Bend + 2.0 * Brake * FMath::Max(0.0, Acc - 3.0)));
 		}
+		if (bLane) Corner = FMath::Min(Corner, Lane.Speed);   // (the lane's own bends: a roundabout's ring)
+		// (and the traffic ahead in its path: it hangs back behind, and stops short of one stood)
+		if (const std::vector<TorqueTraffic::VehicleView>* Shown = ATorqueTraffic::Views(GetWorld()))
+			Corner = FMath::Min(Corner, TorqueTraffic::RiderHoldFor(*Shown, P.x, P.z, Hx, Hz, Sim->Speed));
 		const double Gap = FMath::Min(Want, Corner) - Sim->Speed;
 		Throttle = FMath::Clamp(Gap * 0.4, 0.0, 1.0);
 		FrontBrake = FMath::Clamp(-Gap * 0.5, 0.0, 0.8) * FMath::Clamp(1.0 - FMath::Abs(Sim->LeanAngle) / 0.7, 0.4, 1.0);
@@ -4076,6 +4095,13 @@ void ATorqueBikePawn::ShowHead(bool bShow)
 	{
 		bHeadShown = bShow;
 		if (RiderHelmet) RiderHelmet->SetVisibility(bShow && bRiderShown, true);   // (its decal skins with it)
+		// [first person] The body goes from your own view with the head (the rig's body here; the
+		// MetaHuman's in ShowRiderAvatar).
+		if (RiderBody)
+		{
+			RiderBody->SetOwnerNoSee(!bShow);
+			RiderBody->SetVisibleInRayTracing(bShow);   // [round 178] (no black body in the mirrors: FTorqueAvatar::SetBodyOwnerHidden)
+		}
 		ShowRiderAvatar();
 		return;
 	}
@@ -4090,6 +4116,12 @@ void ATorqueBikePawn::ShowRiderAvatar()
 	if (RiderBody) RiderBody->SetVisibility(false);
 	// Hair stays hidden: the helmet's on.
 	RiderAvatar.SetShown(bRiderShown, bRiderShown && bHeadShown, false);
+	// [first person] Build 176, beenster: from the eyes you saw your own neck, collar and chest (the
+	// Trident's jacket, the adventure bike's T-shirt) in front of the dash, on every bike. With the
+	// head hidden (first person, the chin camera) the body and clothes go from your own view as well:
+	// only the bars, dash and mirrors are in front of you. The others still see you, and your shadow
+	// on the road keeps its rider.
+	RiderAvatar.SetBodyOwnerHidden(bRiderShown && !bHeadShown);
 }
 
 void ATorqueBikePawn::ShowNetWalker(bool bOn, const FVector& Feet, double Yaw, float Dt, bool bSat)

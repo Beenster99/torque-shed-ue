@@ -747,6 +747,9 @@ public:
 
 	// [engine parts] The robot's v2fit:SLOT:PART check (TorqueShedTest): V2FitReason on bay Bay's bike.
 	FString TestV2FitReason(int32 Bay, FName Slot, FName Part) const { return V2FitReason(Bay, 0, Slot, Part); }
+	// [V3 bikes] The robot's boughtname check (TorqueShedTest): bay Bay's bike (else the first bay with a bought bike)
+	// given back its class name as it came ("<who>'s adventure bike"), then the load's rename run on it. Logs both.
+	FString TestBoughtName(int32 Bay);
 
 private:
 	TArray<FTorqueShedBike> Bikes;
@@ -850,6 +853,10 @@ private:
 	FString NewOrderedBike(int32 Peer, int32 Bay, const FString& Order);
 	// A loaded shed's Speed Twins become project bikes and its loose Speed Twin parts go. How many.
 	int32 DropSpeedTwins();
+	// [V3 bikes] Base, or "Base 2"... when another bay's bike goes by it; and the bought bikes still named by their
+	// class renamed by their model (on load). Returns how many were renamed.
+	FString FreeBikeName(int32 Bay, const FString& Base) const;
+	int32 NameBoughtBikes();
 	int32 DropRetiredParts();   // [tft] the ECUs and the old sat nav units
 	// [bare frame] Why a V2 bike's part won't go in Slot on the bay's bike, or on the loose engine Engine (empty: it fits).
 	FString V2FitReason(int32 Bay, int32 Engine, FName Slot, FName Part) const;

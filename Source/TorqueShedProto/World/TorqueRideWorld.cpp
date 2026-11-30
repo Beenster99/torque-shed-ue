@@ -44,6 +44,7 @@
 #include "World/TorqueRideBirds.h"
 #include "World/TorqueForecourtGarage.h"
 #include "World/TorqueTrains.h"   // [trains]
+#include "World/TorqueTraffic.h"   // [AI traffic]
 #include "World/TorqueFerry.h"
 #include "World/TorqueLevelCrossing.h"
 #include "World/TorqueImpostors.h"
@@ -2084,6 +2085,7 @@ void ATorqueRideWorld::Tick(float DeltaSeconds)
 	ATorqueForecourtGarage::Keep(this, *Plan, At);   // [garage] the forecourts' garage units near the rider
 	ATorqueFerry::Keep(this, *Plan, At);   // [ferries] the ferries near the rider
 	ATorqueTrains::Keep(this, Plan, At);   // [trains] the trains on the railways (World/TorqueTrains.h)
+	ATorqueTraffic::Keep(this, Plan, At);   // [AI traffic] the traffic on the roads (World/TorqueTraffic.h)
 	ATorqueLevelCrossing::Keep(this, *Plan, At);   // [level crossings] the crossings near the rider
 	{
 		// ([perf, build 151] its own line: "roads" is now only putting the made pieces in place)
@@ -2566,7 +2568,7 @@ void ATorqueRideWorld::BuildKitLooks()
 	// [house kit] Each design of detached house in each of its colourways as one mesh with three levels of detail
 	// (close, middle, far: the parts tagged for each), drawn as instances wherever a square has one of them.
 	TorqueWorld::SetHouseInstancing(false);
-	if (const std::shared_ptr<const TorqueWorld::HouseKit> Hk = TorqueWorld::HouseKitNow(); Hk && URidePart::StaticLooks())
+	if (const std::shared_ptr<const TorqueWorld::HouseKit> Hk = TorqueWorld::HouseKitNow(); Hk)   // (built once for the ride, whatever torque.RideStaticParts says: that one is for the squares' own pieces)
 	{
 		const double HouseStart = FPlatformTime::Seconds();
 		int32 HouseMeshes = 0, HouseTris = 0;
@@ -2603,10 +2605,7 @@ void ATorqueRideWorld::BuildKitLooks()
 				if (It.Key() >= HouseLookKey(0)) It.RemoveCurrent();
 	}
 	const std::shared_ptr<const TorqueWorld::WarehouseKit> Wk = TorqueWorld::WarehouseKitNow();
-	// [build 176 PC: torque.RideStaticParts has been off since build 149, so this never ran] The kit's meshes
-	// are made once here at the ride's start, not square by square as RideStaticParts' were (the game thread cost
-	// that turned those off), so they don't wait on it.
-	if (!Wk)
+	if (!Wk)   // (like the houses: built once, whatever torque.RideStaticParts says)
 	{
 		UE_LOG(LogTemp, Display, TEXT("Torque ride world: warehouse kit none"));
 		return;

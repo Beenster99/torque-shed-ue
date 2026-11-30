@@ -49,6 +49,8 @@ public:
 	// (each tick is fine): it's a map write, held by key whether or not the crossing is stood up. The first call
 	// (either way) ends the demo for the rest of the session.
 	static void Warn(const UWorld* World, uint32 Key, bool bTrainNear);
+	// [AI traffic stage 7] Whether crossing Key is warning of a train now (traffic stops for it).
+	static bool TrainWarned(const UWorld* World, uint32 Key);
 	// [trains hook] How long before the train reaches a crossing of this type (LevelX::EType) to start warning it:
 	// long enough for the full sequence to finish before it arrives.
 	static double LeadSeconds(int32 Type);

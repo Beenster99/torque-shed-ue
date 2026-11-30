@@ -72,6 +72,8 @@ static std::string GTmp;
 
 // [road rulebook stage 2] (rules_dump.cpp) WORLD_RIDE_RULES=<file>: what the road rules checker reads.
 void RulesDump(const RidePlan& Plan, const std::string& Path);
+// [AI traffic] (traffic_ride.cpp) WORLD_RIDE_TRAFFIC=1: the traffic along the ride, checked; nothing else is made.
+int TrafficRide(const RidePlan& Plan);
 
 // [stage 8] The landmark bridges a ride carries, made as hero pieces.
 static void SayHeroes(const RidePlan& Plan)
@@ -441,6 +443,7 @@ int main(int Argc, char** Argv)
 		}
 	}
 	if (!Plan->Ok) { std::printf("The ride: FAIL: %s\n", Plan->Why.c_str()); return 1; }
+	if (std::getenv("WORLD_RIDE_TRAFFIC") != nullptr) return TrafficRide(*Plan);   // [AI traffic]
 	// [Nov 20] WORLD_RIDE_BRIDGES=<folder>: the bridges' walls as the game lays them with the wall kit in: every road
 	// piece with a deck, its road and stone as an .obj and its wall lengths listed (kind variant x y z yaw pitch
 	// scale stretch across) for a picture; then the slab's way without the kit.
@@ -658,7 +661,7 @@ int main(int Argc, char** Argv)
 			std::printf("House types: %d cottages, %d in village rows, %d detached, %d semis, %d terraced, %d tenements; %d bay windows; doors: %d set down to the ground, %d with steps\n", Tally.HouseKinds[0], Tally.HouseKinds[1],
 				Tally.HouseKinds[2], Tally.HouseKinds[3], Tally.HouseKinds[4], Tally.HouseKinds[5], Tally.BayWindows, Tally.DoorsDropped, Tally.DoorSteps);
 			std::printf("Shop fronts: %d units; front garden walls: %d houses\n", Tally.ShopFronts, Tally.FrontWalls);   // [towns stage 6]
-			std::printf("House kit: %d detached houses from the kit\n", Tally.HouseKit);   // [house kit]
+			std::printf("House kit: %d detached houses from the kit; %d buildings out in a lake's water left out\n", Tally.HouseKit, Tally.Drowned);   // [house kit] [Ladybower]
 			{
 				// [towns stage 6] (the heritage lamps among the street lamps there, with WORLD_RIDE_FACADE)
 				int Heritage = 0;
@@ -2824,6 +2827,7 @@ int main(int Argc, char** Argv)
 	{
 		std::vector<std::pair<double, std::string>> Times;
 		double Sum = 0.0, Check = 0.0;
+		size_t TurfAll = 0, TrisAll = 0, KnotsAll = 0, RoadsAll = 0;
 		for (const int W : LaidRoads(*Plan))
 		{
 			const std::vector<RoadPoint>& Pts = Plan->RoadOf(W);
@@ -2837,12 +2841,15 @@ int main(int Argc, char** Argv)
 				Sum += PieceMs;
 				for (size_t V = 0; V < Piece.Pos.size(); ++V) Check += double(Piece.Pos[V]) * double((V % 7) + 1);
 				char Line[200];
-				std::snprintf(Line, sizeof(Line), "road %d knots %d-%d at %.0f,%.0f: %zu tris", W, First, Last, Pts[size_t(First)].At.X, Pts[size_t(First)].At.Z, Piece.Idx.size() / 3);
+				std::snprintf(Line, sizeof(Line), "road %d knots %d-%d at %.0f,%.0f: %zu tris, turf %zu verts", W, First, Last, Pts[size_t(First)].At.X, Pts[size_t(First)].At.Z, Piece.Idx.size() / 3, Piece.Turf ? Piece.Turf->Vertices() : size_t(0));
+				TurfAll += Piece.Turf ? Piece.Turf->Vertices() : size_t(0); TrisAll += Piece.Idx.size() / 3;
+				KnotsAll += size_t(Last - First); if (First == 0) ++RoadsAll;
 				Times.emplace_back(PieceMs, Line);
 			}
 		}
 		std::sort(Times.begin(), Times.end(), [](const std::pair<double, std::string>& A, const std::pair<double, std::string>& B) { return A.first > B.first; });
-		std::printf("road pieces: %zu, %.0f ms in all (check %.3f)\n", Times.size(), Sum, Check);
+		std::printf("road pieces: %zu, %.0f ms in all (check %.3f), %zu tris, turf %zu verts, %zu roads, %zu knots\n", Times.size(), Sum, Check, TrisAll, TurfAll, RoadsAll, KnotsAll);
+
 		for (size_t I = 0; I < Times.size() && I < 12; ++I) std::printf("  %.1f ms  %s\n", Times[I].first, Times[I].second.c_str());
 		// (=2: then all of them again and again, for a profiler to sample)
 		if (std::atoi(std::getenv("WORLD_RIDE_PIECETIME")) == 2)
@@ -3949,12 +3956,12 @@ int main(int Argc, char** Argv)
 							double(Mesh.Col[V * 3]), double(Mesh.Col[V * 3 + 1]), double(Mesh.Col[V * 3 + 2]));
 						Lines += Buf;
 						// ([circuits, build 169] a circuit track's vertices with their UVs too, to WORLD_RIDE_MESH.road:
-						// x z y r g b u0 v0 u1 v1, for the racing line's pictures)
+						// x z y r g b u0 v0 u1 v1 alpha, for the racing line's pictures; [road edges, Nov 30] and the verge's land colour)
 						if (Sub == &Piece && Mesh.Uv1.size() >= Mesh.Vertices() * 2)
 						{
-							std::snprintf(Buf, sizeof(Buf), "%.3f %.3f %.3f %.4f %.4f %.4f %.4f %.4f %.3f %.3f\n", Mesh.OriginX + Mesh.Pos[V * 3] - Centre.X, Mesh.OriginZ + Mesh.Pos[V * 3 + 2] - Centre.Z,
+							std::snprintf(Buf, sizeof(Buf), "%.3f %.3f %.3f %.4f %.4f %.4f %.4f %.4f %.3f %.3f %.3f\n", Mesh.OriginX + Mesh.Pos[V * 3] - Centre.X, Mesh.OriginZ + Mesh.Pos[V * 3 + 2] - Centre.Z,
 								double(Mesh.Pos[V * 3 + 1]), double(Mesh.Col[V * 3]), double(Mesh.Col[V * 3 + 1]), double(Mesh.Col[V * 3 + 2]), double(Mesh.Uv[V * 2]), double(Mesh.Uv[V * 2 + 1]),
-								double(Mesh.Uv1[V * 2]), double(Mesh.Uv1[V * 2 + 1]));
+								double(Mesh.Uv1[V * 2]), double(Mesh.Uv1[V * 2 + 1]), Mesh.Alpha.size() > V ? double(Mesh.Alpha[V]) : 1.0);
 							RoadUvText += Buf;
 						}
 					}

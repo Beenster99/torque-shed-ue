@@ -398,6 +398,7 @@ def road_material_scanned(L, tex, roles):
     # roadside butt up against the grass and have it merge over", no pale border): the inner end is the
     # tarmac's own scan, not grit, and the band starts a little in on the tarmac, so the grass grows over
     # the road's edge.
+    verge_spec = None
     if "grass" in tex:
         grit_c, lawn_c = (0.072, 0.078, 0.045), (0.10, 0.16, 0.03)
         vspan = tuple(b - a for a, b in zip(grit_c, lawn_c))
@@ -426,6 +427,26 @@ def road_material_scanned(L, tex, roles):
         calm = g.op(unreal.MaterialExpressionSaturate, g.op(unreal.MaterialExpressionDivide, g.op(unreal.MaterialExpressionSubtract, depth0, const_b=8000.0), const_b=30000.0))
         if "moor" in tex:
             lawn = g.mix(lawn, g.layer(tex["moor"], roles["moor"]["tile_m"]), g.lerp(g.mask_noise(0.00028, -0.6, 1.6), g.const(0.35), calm))
+        # ([road edges, Nov 30] beenster on 176 near Fenstanton: "the fade through is far too visible, poorly matched on
+        # colour". The road's grass was always plain lawn while the field beside it is tinted by its cover (gold
+        # crops, straw pasture, the plough): a bright green strip. World/WorldRide's RoadPiece now gives the band's
+        # vertices the land's own colour there over plain grass's: red and blue in UV1, green over 4 in the vertex
+        # alpha (UV1 0 or 1000: none, plain grass). The grass is tinted by it as M_RideLandScan tints by its vertex
+        # colour, then takes every later step of the land's grade too: its slow brightness, the far cover colour,
+        # its straw drifts, no purple, rain darkening it as the land's, its matte floor and low specular, and snow.)
+        cuv = g.node(unreal.MaterialExpressionTextureCoordinate, coordinate_index=1)
+        cu = g.node(unreal.MaterialExpressionComponentMask, -600, r=True, g=False, b=False, a=False)
+        g.link(cuv, cu)
+        cv = g.node(unreal.MaterialExpressionComponentMask, -600, r=False, g=True, b=False, a=False)
+        g.link(cuv, cv)
+        cg = g.op(unreal.MaterialExpressionMultiply, vc, const_b=4.0, a_out="A")
+        has = g.op(unreal.MaterialExpressionMultiply,
+                   g.op(unreal.MaterialExpressionSaturate, g.op(unreal.MaterialExpressionMultiply, g.op(unreal.MaterialExpressionSubtract, cu, const_b=0.02), const_b=200.0)),
+                   g.op(unreal.MaterialExpressionSaturate, g.op(unreal.MaterialExpressionMultiply, g.op(unreal.MaterialExpressionSubtract, g.const(20.0), cu), const_b=200.0)))
+        rel = g.op(unreal.MaterialExpressionAppendVector, g.op(unreal.MaterialExpressionAppendVector, cu, cg), cv)
+        rel = g.lerp(g.const((1.0, 1.0, 1.0)), rel, has)
+        ltint = g.lerp(g.const((1.0, 1.0, 1.0)), rel, g.const(0.55))
+        lawn[0] = g.op(unreal.MaterialExpressionMultiply, lawn[0], ltint)
         lawn[0] = g.op(unreal.MaterialExpressionMultiply, lawn[0], const_b=0.75)
         lgrey = g.node(unreal.MaterialExpressionDesaturation, -600)
         g.link(lawn[0], lgrey)
@@ -433,6 +454,29 @@ def road_material_scanned(L, tex, roles):
         lawn[0] = g.lerp(lgrey, lawn[0], g.const(1.6))
         lawn[0] = g.op(unreal.MaterialExpressionMultiply, lawn[0], L.noise(g.m, 0.0003, 0.9, 1.07, -1200, g.y + 200))
         g.y += 140
+        # (from about 150 m out, part of the way to the cover's own colour, as the land leans)
+        lfar = g.op(unreal.MaterialExpressionMultiply, g.op(unreal.MaterialExpressionSaturate, g.op(unreal.MaterialExpressionDivide,
+                    g.op(unreal.MaterialExpressionSubtract, depth0, const_b=12000.0), const_b=60000.0)), const_b=0.55)
+        lcover = g.op(unreal.MaterialExpressionMultiply, rel, g.const(tuple(1.1 * c for c in L.lin((92, 112, 52)))))
+        lawn[0] = g.lerp(lawn[0], g.lerp(lawn[0], lcover, g.const(0.7)), lfar)
+        lawn[0] = g.op(unreal.MaterialExpressionMultiply, lawn[0], L.noise(g.m, 0.0005, 0.88, 1.08, -1200, g.y + 200))
+        g.y += 140
+        lstraw = g.op(unreal.MaterialExpressionMultiply, lawn[0], g.const((1.35, 1.0, 0.62)))
+        ldrift = g.op(unreal.MaterialExpressionMultiply, g.mask_noise(0.00035, -1.8, 1.4), const_b=0.5)
+        lawn[0] = g.lerp(lawn[0], lstraw, ldrift)
+        lrg = g.node(unreal.MaterialExpressionComponentMask, -600, r=True, g=True, b=False, a=False)
+        g.link(lawn[0], lrg)
+        lgc = g.node(unreal.MaterialExpressionComponentMask, -600, r=False, g=True, b=False, a=False)
+        g.link(lawn[0], lgc)
+        lbc = g.node(unreal.MaterialExpressionComponentMask, -600, r=False, g=False, b=True, a=False)
+        g.link(lawn[0], lbc)
+        lawn[0] = g.op(unreal.MaterialExpressionAppendVector, lrg,
+                       g.op(unreal.MaterialExpressionMin, lbc, g.op(unreal.MaterialExpressionMultiply, lgc, const_b=0.4)))
+        lwet = L.wetness(g)
+        lawn[0] = g.op(unreal.MaterialExpressionMultiply, lawn[0], g.lerp(g.const(1.0), g.const(0.8 / 0.75), lwet))   # (the land's 0.8 wet, under the road's 0.75 below)
+        lr_out = "R" if lawn[2].get_class().get_name() == "MaterialExpressionTextureSample" else ""
+        lawn[2] = g.op(unreal.MaterialExpressionMax, lawn[2], g.lerp(g.const(0.92), g.const(0.55), lwet), a_out=lr_out)
+        L.snow_cover(g, lawn)
         # (the inner end: the tarmac's own scan, so the road runs on under the grass)
         grit = tar_scan
         wob = g.op(unreal.MaterialExpressionAdd, L.noise(g.m, 0.02, -0.5, 0.5, -1200, g.y + 200),
@@ -453,8 +497,35 @@ def road_material_scanned(L, tex, roles):
         # (where the grass thins out over the tarmac, a little earth in it: the tarmac browned by the half-way)
         thin = g.op(unreal.MaterialExpressionMultiply, g.op(unreal.MaterialExpressionMultiply, lawny, g.op(unreal.MaterialExpressionOneMinus, lawny)), const_b=4.0)
         grit = [g.lerp(grit[0], g.op(unreal.MaterialExpressionMultiply, grit[0], g.const((0.95, 0.9, 0.75))), thin), grit[1], grit[2]]
+        # ([road edges, Nov 30] beenster: the line between road and grass "should be harder to see". The tarmac's last
+        # hand's breadth or so before the grass is dirtied: earth washed and trodden onto it, browner and a little
+        # darker (never the pale grit border beenster turned down in 147-149), in patches along the road by the
+        # grass's own half-metre and few-metre wobble, so it comes and goes as the verge does)
+        # (how near the grass's ragged foot: within about a third of the band in from it, from the band's inner end)
+        mud_in = g.op(unreal.MaterialExpressionMultiply,
+                      g.op(unreal.MaterialExpressionSaturate, g.op(unreal.MaterialExpressionDivide, g.op(unreal.MaterialExpressionAdd,
+                           g.op(unreal.MaterialExpressionSubtract, valong, const_b=0.32), g.op(unreal.MaterialExpressionAdd, reach, const_b=0.55)), const_b=0.3)),
+                      g.op(unreal.MaterialExpressionSaturate, g.op(unreal.MaterialExpressionMultiply, valong, const_b=5.0)))
+        mud_patch = g.op(unreal.MaterialExpressionSaturate, g.op(unreal.MaterialExpressionAdd, g.op(unreal.MaterialExpressionMultiply, wob, const_b=1.6), const_b=1.0))
+        mud = g.op(unreal.MaterialExpressionMultiply, g.op(unreal.MaterialExpressionMultiply, mud_in, mud_patch), const_b=0.95)
+        grit = [g.lerp(grit[0], g.op(unreal.MaterialExpressionMultiply, grit[0], g.const((0.7, 0.6, 0.45))), mud), grit[1],
+                g.lerp(grit[2], g.const(0.9), mud, a_out="R" if grit[2].get_class().get_name() == "MaterialExpressionTextureSample" else "")]
         verge = g.mix(grit, lawn, lawny)
         road = g.mix(road, verge, vnear)
+        verge_spec = g.op(unreal.MaterialExpressionMultiply, vnear, lawny)   # (the grass's own share: the land's low specular)
+        # ([road edges, Nov 30] the white lines worn (World/WorldRide's RoadPiece: the paint's vertex alpha one less its wear,
+        # a B road's edge lines faded most): in patches along the line by the same wobble, and speckled at a few
+        # centimetres, the tarmac's own scan showing where the paint has gone; what is left a little dirtier)
+        paint_k = keyed((0.83, 0.83, 0.75))
+        pwear = g.op(unreal.MaterialExpressionMultiply, g.op(unreal.MaterialExpressionOneMinus, g.op(unreal.MaterialExpressionMultiply, vc, const_b=1.0, a_out="A")), paint_k)
+        gone = g.op(unreal.MaterialExpressionSaturate, g.op(unreal.MaterialExpressionMultiply, g.op(unreal.MaterialExpressionAdd,
+                    g.op(unreal.MaterialExpressionSubtract, g.op(unreal.MaterialExpressionMultiply, pwear, const_b=1.5), const_b=0.6),
+                    g.op(unreal.MaterialExpressionAdd, g.op(unreal.MaterialExpressionMultiply, wob, const_b=0.7), g.op(unreal.MaterialExpressionMultiply, fine, const_b=0.5))),
+                    const_b=5.0))
+        gone = g.op(unreal.MaterialExpressionMultiply, gone, paint_k)
+        road[0] = g.lerp(road[0], g.op(unreal.MaterialExpressionMultiply, road[0], g.const((0.84, 0.82, 0.76))), pwear)
+        road = g.mix(road, tar_scan, gone)
+        hard = g.op(unreal.MaterialExpressionMax, hard, gone)
     # Wet: the tarmac dark and glossy (as Buttertubs' road), the gravel darker but still rough; dry keeps a
     # floor so there's no white sheen.
     wet = L.wetness(g)
@@ -492,6 +563,8 @@ def road_material_scanned(L, tex, roles):
     road[0] = g.lerp(road[0], g.op(unreal.MaterialExpressionMultiply, road[0], const_b=0.6), puddle)
     road[2] = g.lerp(road[2], g.const(0.03), puddle)
     road[1] = g.lerp(road[1], g.const((0.0, 0.0, 1.0)), puddle)   # still water is flat
+    if verge_spec is not None:
+        return g.finish(road, specular=g.lerp(g.const(0.4), g.const(0.12), verge_spec))   # ([road edges, Nov 30] the grass's as the land's)
     return g.finish(road, specular=0.4)
 
 
@@ -2040,6 +2113,9 @@ STREET_KIT_KINDS = ("street_lamp", "power_pole", "armco", "tyre_wall", "pit_wall
 # ([circuits] the race circuits' trackside kit, Tools/blender_circuit_kit.py, the same material)
 # ([cafes] the roadside cafes and their outside tables, Tools/blender_cafe_kit.py, the same material)
 STREET_KIT_KINDS = STREET_KIT_KINDS + ("cafe_building", "cafe_chair", "cafe_table", "cafe_picnic", "cafe_parasol", "cafe_aboard")
+# ([AI traffic stage 6] the AI bikers' bikes and wheels, Tools/blender_ai_bikers.py: the same material; their riders'
+# pieces are in Data/RideUK/Facade, M_RideFacade's, dressed per instance)
+STREET_KIT_KINDS = STREET_KIT_KINDS + ("ai_bike", "ai_wheel")
 
 
 def street_kit_texture(L, file_name, asset, compression, nearest=False):
@@ -2319,11 +2395,28 @@ def prop_kit(L):
     if os.path.isdir(facade_folder) and any(f.endswith(".glb") for f in os.listdir(facade_folder)):
         facade = L.import_glbs(facade_folder, FACADE_DEST)
         sme = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
-        for mesh in facade.values():
+        for name, mesh in facade.items():
             try:
                 sme.remove_collisions(mesh)
             except Exception:
                 pass
+            # ([AI traffic stage 6] the AI bikers' riders: their hand-made distance versions, _LOD1 and _LOD2, as the
+            # street kit's above, from their row's hand_lods)
+            kind = name[len("SM_Prop_"):].rsplit("_", 1)[0] if name.startswith("SM_Prop_") else ""
+            hand = spec["kinds"].get(kind, {}).get("hand_lods")
+            if hand and not name.endswith(("_LOD1", "_LOD2")) and (name + "_LOD1") in facade:
+                try:
+                    if sme.get_lod_count(mesh) > 1:
+                        sme.remove_lods(mesh)
+                    sme.set_lod_from_static_mesh(mesh, 1, facade[name + "_LOD1"], 0, True)
+                    screens = [1.0, float(hand[0])]
+                    if len(hand) > 1 and (name + "_LOD2") in facade:
+                        sme.set_lod_from_static_mesh(mesh, 2, facade[name + "_LOD2"], 0, True)
+                        screens.append(float(hand[1]))
+                    sme.set_lod_screen_sizes(mesh, screens)
+                    log("facade: %s: hand-made LODs" % name)
+                except Exception as e:
+                    unreal.log_warning("[Torque] facade: hand-made LODs of %s not set (%s)" % (name, e))
             unreal.EditorAssetLibrary.save_loaded_asset(mesh)
     # Others' (Fab), by the kit's words.
     meshes = []
@@ -2421,8 +2514,9 @@ def prop_kit(L):
             for n in names:
                 add(n, walls[n], False, row, wall_tints[size_of(n) // WALL_VARIANTS])
             continue
-        if float(row.get("height", 1.0)) <= 0.0:
-            # (the facade kit's: in order of size, the game's Variant)
+        if float(row.get("height", 1.0)) <= 0.0 and any(n.startswith("SM_Prop_%s_" % kind) for n in facade):
+            # (the facade kit's: in order of size, the game's Variant. [Nov 28] Only a kind the facade kit has:
+            # another kind of height 0, drawn as modelled (the house bikes), is one of ours, below.)
             for name, mesh in sorted(facade.items(), key=lambda kv: size_of(kv[0])):
                 if name.startswith("SM_Prop_%s_" % kind) and size_of(name) >= 0 and name[len("SM_Prop_%s_" % kind):].isdigit():
                     add(name, mesh, False, row, facade_paint)
@@ -2433,7 +2527,7 @@ def prop_kit(L):
                     add("SM_Prop_%s_fab%d" % (kind, n), m, True, row)
         else:
             for name, mesh in sorted(ours.items()):
-                if name.startswith("SM_Prop_%s_" % kind) and not name.endswith("_LOD1"):
+                if name.startswith("SM_Prop_%s_" % kind) and not name.endswith(("_LOD1", "_LOD2")):
                     add(name, mesh, False, row, kit_paint if kind in STREET_KIT_KINDS else None)
     cars_note = ""
     for kind, row in spec["kinds"].items():
@@ -2474,6 +2568,9 @@ def build():
     log(animal_kit(L))
     log(bird_kit(L))   # [birds]
     log(prop_kit(L))
+    # [traffic, AI traffic plan stage 5] The traffic's vans, lorries, buses, coaches and tractors (Tools/ue_traffic_kit.py).
+    import ue_traffic_kit
+    log(ue_traffic_kit.traffic_kit(L))
     L.save_fresh_level(MAP, before)
     log("built %s and %s/M_RideLand, M_RideRoad%s" % (MAP, MAT_DIR, "".join(", " + m for m in scanned)))
 

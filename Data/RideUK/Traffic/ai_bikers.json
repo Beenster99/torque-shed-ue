@@ -1,0 +1,325 @@
+{
+ "about": "Made by Tools/blender_ai_bikers.py. Per AI bike model n (SM_Prop_ai_bike_<n>, its wheels ai_wheel_<2n> and <2n+1>, its rider ai_rider_<n> and arm ai_arm_<n>, the head ai_head_0): places on the bike in metres, x forward from the middle of the wheelbase, y left, z up from the ground. The wheels are about their axles, the arm about the shoulder, the head about the head joint.",
+ "bikes": [
+  {
+   "n": 0,
+   "model": "hartwell_naked",
+   "family": "Naked",
+   "front_axle": [
+    0.7225,
+    0.0,
+    0.3
+   ],
+   "rear_axle": [
+    -0.7225,
+    0.0,
+    0.316
+   ],
+   "front_radius": 0.3,
+   "rear_radius": 0.316,
+   "wheelbase": 1.445,
+   "headlamp": [
+    0.5701,
+    0.0,
+    0.8514
+   ],
+   "taillamp": [
+    -0.9378,
+    0.0,
+    0.7777
+   ],
+   "lean_deg": 10.0,
+   "shoulder": [
+    0.12,
+    0.18,
+    1.2802
+   ],
+   "neck": [
+    0.1526,
+    0.0,
+    1.4399
+   ],
+   "head_pitch_deg": 2.5
+  },
+  {
+   "n": 1,
+   "model": "varga_sport",
+   "family": "Sport",
+   "front_axle": [
+    0.715,
+    0.0,
+    0.3
+   ],
+   "rear_axle": [
+    -0.715,
+    0.0,
+    0.322
+   ],
+   "front_radius": 0.3,
+   "rear_radius": 0.322,
+   "wheelbase": 1.43,
+   "headlamp": [
+    0.8234,
+    0.0004,
+    0.792
+   ],
+   "taillamp": [
+    -0.9903,
+    -0.0,
+    0.9267
+   ],
+   "lean_deg": 34.0,
+   "shoulder": [
+    0.1949,
+    0.18,
+    1.147
+   ],
+   "neck": [
+    0.2807,
+    0.0,
+    1.2919
+   ],
+   "head_pitch_deg": 8.5
+  },
+  {
+   "n": 2,
+   "model": "rheinhart_adventure",
+   "family": "Adventure",
+   "front_axle": [
+    0.78,
+    0.0,
+    0.33
+   ],
+   "rear_axle": [
+    -0.78,
+    0.0,
+    0.32
+   ],
+   "front_radius": 0.33,
+   "rear_radius": 0.32,
+   "wheelbase": 1.56,
+   "headlamp": [
+    0.7608,
+    -0.0001,
+    1.1806
+   ],
+   "taillamp": [
+    -1.0093,
+    0.0,
+    0.805
+   ],
+   "lean_deg": 4.0,
+   "shoulder": [
+    0.0478,
+    0.18,
+    1.3422
+   ],
+   "neck": [
+    0.0668,
+    0.0,
+    1.5024
+   ],
+   "head_pitch_deg": 1.0
+  },
+  {
+   "n": 3,
+   "model": "lodestar_cruiser",
+   "family": "Cruiser",
+   "front_axle": [
+    0.82,
+    0.0,
+    0.33
+   ],
+   "rear_axle": [
+    -0.82,
+    0.0,
+    0.325
+   ],
+   "front_radius": 0.33,
+   "rear_radius": 0.325,
+   "wheelbase": 1.64,
+   "headlamp": [
+    0.6571,
+    0.0002,
+    0.921
+   ],
+   "taillamp": [
+    -1.0561,
+    0.0,
+    0.6293
+   ],
+   "lean_deg": -4.0,
+   "shoulder": [
+    -0.1088,
+    0.18,
+    1.1949
+   ],
+   "neck": [
+    -0.1077,
+    0.0,
+    1.3541
+   ],
+   "head_pitch_deg": -1.0
+  },
+  {
+   "n": 4,
+   "model": "hartwell_cafe",
+   "family": "Cafe",
+   "front_axle": [
+    0.7225,
+    0.0,
+    0.31
+   ],
+   "rear_axle": [
+    -0.7225,
+    0.0,
+    0.32
+   ],
+   "front_radius": 0.31,
+   "rear_radius": 0.32,
+   "wheelbase": 1.445,
+   "headlamp": [
+    0.6003,
+    0.0,
+    0.8771
+   ],
+   "taillamp": [
+    -0.9378,
+    0.0,
+    0.8342
+   ],
+   "lean_deg": 26.0,
+   "shoulder": [
+    0.1432,
+    0.18,
+    1.1773
+   ],
+   "neck": [
+    0.2117,
+    0.0,
+    1.3293
+   ],
+   "head_pitch_deg": 6.5
+  },
+  {
+   "n": 5,
+   "model": "kazeda_classic",
+   "family": "Classic",
+   "front_axle": [
+    0.735,
+    0.0,
+    0.314
+   ],
+   "rear_axle": [
+    -0.735,
+    0.0,
+    0.322
+   ],
+   "front_radius": 0.314,
+   "rear_radius": 0.322,
+   "wheelbase": 1.47,
+   "headlamp": [
+    0.5584,
+    0.0001,
+    0.8845
+   ],
+   "taillamp": [
+    -1.0889,
+    0.0,
+    0.5922
+   ],
+   "lean_deg": 6.0,
+   "shoulder": [
+    0.0813,
+    0.18,
+    1.2634
+   ],
+   "neck": [
+    0.1048,
+    0.0,
+    1.4236
+   ],
+   "head_pitch_deg": 1.5
+  },
+  {
+   "n": 6,
+   "model": "kazeda_sport",
+   "family": "Sport",
+   "front_axle": [
+    0.72,
+    0.0,
+    0.3
+   ],
+   "rear_axle": [
+    -0.72,
+    0.0,
+    0.322
+   ],
+   "front_radius": 0.3,
+   "rear_radius": 0.322,
+   "wheelbase": 1.44,
+   "headlamp": [
+    0.8262,
+    -0.0,
+    0.7961
+   ],
+   "taillamp": [
+    -0.9953,
+    -0.0,
+    0.9267
+   ],
+   "lean_deg": 34.0,
+   "shoulder": [
+    0.1899,
+    0.18,
+    1.147
+   ],
+   "neck": [
+    0.2757,
+    0.0,
+    1.2919
+   ],
+   "head_pitch_deg": 8.5
+  },
+  {
+   "n": 7,
+   "model": "kazeda_naked",
+   "family": "Naked",
+   "front_axle": [
+    0.72,
+    0.0,
+    0.3
+   ],
+   "rear_axle": [
+    -0.72,
+    0.0,
+    0.316
+   ],
+   "front_radius": 0.3,
+   "rear_radius": 0.316,
+   "wheelbase": 1.44,
+   "headlamp": [
+    0.614,
+    0.0,
+    0.8576
+   ],
+   "taillamp": [
+    -0.8833,
+    -0.0,
+    0.9226
+   ],
+   "lean_deg": 10.0,
+   "shoulder": [
+    0.1325,
+    0.18,
+    1.2702
+   ],
+   "neck": [
+    0.1651,
+    0.0,
+    1.4299
+   ],
+   "head_pitch_deg": 2.5
+  }
+ ]
+}
