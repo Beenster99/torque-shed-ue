@@ -93,7 +93,9 @@ SPLIT = ("chasis04", "retrovisores", "retrovisores1", "luz_intermitentes", "inte
 RED = [0.55, 0.012, 0.01]           # Ducati red
 FINISH = {
     "m_paint_red": {"ue": "paint_silver", "paint": "body", "surface": "paint__body", "tag": "paint", "color": RED, "metallic": 0.0, "roughness": 0.26},
-    "m_paint_white": {"ue": "paint_silver", "surface": "paint_white", "tag": "paint_white", "color": [0.78, 0.78, 0.77], "metallic": 0.0, "roughness": 0.3},
+    # (the white panel on the fairing's flank is bodywork too: it keeps its white until the fairing is painted;
+    # beenster on 176, "a panel on the side of the Ducati multistrada which doesn't seem to take paint as fairing")
+    "m_paint_white": {"ue": "paint_silver", "paint": "body", "surface": "paint_white", "tag": "paint_white", "color": [0.78, 0.78, 0.77], "metallic": 0.0, "roughness": 0.3},
     "m_paint_grey": {"ue": "cat_brushed_steel", "surface": "lettering", "tag": "lettering", "color": [0.42, 0.43, 0.44], "metallic": 0.8, "roughness": 0.35},
     "m_paint_black": {"ue": "cat_powder", "paint": "rim", "surface": "rim__rim", "tag": "rim", "color": [0.0199, 0.022, 0.0265], "metallic": 0.85, "roughness": 0.42},
     "m_paint_black_rough": {"ue": "cat_black_metal", "surface": "black_metal", "tag": "black_metal", "color": [0.03, 0.031, 0.034], "metallic": 0.85, "roughness": 0.45},
