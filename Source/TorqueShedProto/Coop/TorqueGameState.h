@@ -357,6 +357,12 @@ public:
 	UPROPERTY(Replicated) bool bAwardsOn = false;
 	// [trains] The host's Settings > Gameplay > Trains, for everyone (World/TorqueTrains.cpp).
 	UPROPERTY(Replicated) bool bTrainsOn = true;
+	// [AI traffic] The host's Settings > Gameplay > Traffic, Other bikers, Amount of traffic and Driver speed, for everyone
+	// (World/TorqueTraffic.cpp).
+	UPROPERTY(Replicated) bool bTrafficOn = false;
+	UPROPERTY(Replicated) bool bBikersOn = false;
+	UPROPERTY(Replicated) float TrafficAmount = 0.5f;
+	UPROPERTY(Replicated) float TrafficSpeed = 0.5f;
 	UPROPERTY(Replicated) uint8 AwardsPhase = 0;
 	UPROPERTY(Replicated) int32 AwardsSeq = 0;
 	UPROPERTY(Replicated) double AwardsVoteEnds = 0.0;

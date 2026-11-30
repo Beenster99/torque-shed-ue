@@ -200,6 +200,8 @@ if(NOT WIN32)
   target_include_directories(world_ride PRIVATE ${WORLD} ${FIT} ${WORLD}/..)
 target_sources(world_ride PRIVATE ${WORLD}/WorldRideForecourtKit.cpp ${WORLD}/WorldRideRoadside.cpp ${WORLD}/WorldRideBridgeKit.cpp ${WORLD}/WorldRideFastRoads.cpp ${WORLD}/WorldRideServices.cpp ${WORLD}/WorldRideCafes.cpp)   # [forecourts]
 target_sources(world_ride PRIVATE rules_dump.cpp)   # [road rulebook stage 2]
+target_sources(world_ride PRIVATE traffic_ride.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../Source/TorqueShedProto/Traffic/TrafficCore.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../Source/TorqueShedProto/Traffic/TrafficRoads.cpp)   # [AI traffic]
+target_include_directories(world_ride PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../Source/TorqueShedProto/Traffic)
   target_compile_definitions(world_ride PRIVATE TORQUE_SIMTEST="${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(world_ride PRIVATE Threads::Threads)
   target_compile_options(world_ride PRIVATE -Wall -Wextra -Wshadow -Werror=shadow -Wconversion -Wno-sign-conversion)
@@ -327,4 +329,15 @@ if(MSVC)
   target_compile_options(bird_test PRIVATE /W4)
 else()
   target_compile_options(bird_test PRIVATE -Wall -Wextra -Wshadow -Werror=shadow -Wconversion -Wno-sign-conversion)
+endif()
+
+# [AI traffic] The traffic's core (Traffic/TrafficCore.h) on made-up roads: lanes, gaps, paces, the settings, the cap,
+# a biker's brain, co-op snapshots.
+set(TRAFFIC ${CMAKE_CURRENT_SOURCE_DIR}/../Source/TorqueShedProto/Traffic)
+add_executable(traffic_test traffic_test.cpp ${TRAFFIC}/TrafficCore.cpp)
+target_include_directories(traffic_test PRIVATE ${TRAFFIC})
+if(MSVC)
+  target_compile_options(traffic_test PRIVATE /W4)
+else()
+  target_compile_options(traffic_test PRIVATE -Wall -Wextra -Wshadow -Werror=shadow -Wconversion -Wno-sign-conversion)
 endif()

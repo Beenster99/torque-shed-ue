@@ -131,6 +131,10 @@ void ATorqueGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(ATorqueGameState, bSkyDriftSet);
 	DOREPLIFETIME(ATorqueGameState, bAwardsOn);   // [ride awards]
 	DOREPLIFETIME(ATorqueGameState, bTrainsOn);   // [trains]
+	DOREPLIFETIME(ATorqueGameState, bTrafficOn);   // [AI traffic]
+	DOREPLIFETIME(ATorqueGameState, bBikersOn);
+	DOREPLIFETIME(ATorqueGameState, TrafficAmount);
+	DOREPLIFETIME(ATorqueGameState, TrafficSpeed);
 	DOREPLIFETIME(ATorqueGameState, AwardsPhase);
 	DOREPLIFETIME(ATorqueGameState, FerryNet);   // [ferries stage 6]
 	DOREPLIFETIME(ATorqueGameState, AwardsSeq);
@@ -375,6 +379,10 @@ void ATorqueGameState::Tick(float DeltaSeconds)
 	if (!HasAuthority()) return;
 	TickAwards(DeltaSeconds);   // [ride awards] (Coop/TorqueAwards.cpp)
 	bTrainsOn = FTorqueSettings::Get().bTrains;   // [trains] (the host's, for everyone)
+	bTrafficOn = FTorqueSettings::Get().bTraffic;   // [AI traffic] (the host's, for everyone)
+	bBikersOn = FTorqueSettings::Get().bAiBikers;
+	TrafficAmount = FTorqueSettings::Get().TrafficAmount;
+	TrafficSpeed = FTorqueSettings::Get().TrafficSpeed;
 	const FTorqueSettings& Set = FTorqueSettings::Get();
 	// The weather changing by itself (Torque Shed's "Changes by itself"): every few minutes, a step to
 	// the next kind along (sunny, overcast, wet roads), never straight from sun to rain, fading over a

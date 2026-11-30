@@ -72,6 +72,8 @@ static std::string GTmp;
 
 // [road rulebook stage 2] (rules_dump.cpp) WORLD_RIDE_RULES=<file>: what the road rules checker reads.
 void RulesDump(const RidePlan& Plan, const std::string& Path);
+// [AI traffic] (traffic_ride.cpp) WORLD_RIDE_TRAFFIC=1: the traffic along the ride, checked; nothing else is made.
+int TrafficRide(const RidePlan& Plan);
 
 // [stage 8] The landmark bridges a ride carries, made as hero pieces.
 static void SayHeroes(const RidePlan& Plan)
@@ -441,6 +443,7 @@ int main(int Argc, char** Argv)
 		}
 	}
 	if (!Plan->Ok) { std::printf("The ride: FAIL: %s\n", Plan->Why.c_str()); return 1; }
+	if (std::getenv("WORLD_RIDE_TRAFFIC") != nullptr) return TrafficRide(*Plan);   // [AI traffic]
 	// [Nov 20] WORLD_RIDE_BRIDGES=<folder>: the bridges' walls as the game lays them with the wall kit in: every road
 	// piece with a deck, its road and stone as an .obj and its wall lengths listed (kind variant x y z yaw pitch
 	// scale stretch across) for a picture; then the slab's way without the kit.
