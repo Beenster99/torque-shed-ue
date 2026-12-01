@@ -32,6 +32,7 @@ struct RidePlan::Network
 {
 	std::vector<char> OnRide;                                     // the edges the ride's own road is made of
 	std::unordered_set<int> RideNodes, StepNodes;                 // nodes on the ride's road; nodes one side edge off it
+	std::vector<double> NodeLevel;                                // [smooth junctions stage 7] each node's height its roads meet at (LaySides)
 	std::unordered_map<long long, std::vector<int>> BlockEdges;   // the edges through each block (set with the plan)
 	std::unique_ptr<std::atomic<const SideRoad*>[]> Side;         // by edge, once laid (null: not, or none)
 	std::mutex Lay;                                               // EdgeState, BlockState, Own
@@ -1383,6 +1384,49 @@ void RidePlan::LaySides(const std::vector<int>& Path)
 	N.RideNodes.clear();
 	N.StepNodes.clear();
 	for (int E : Path) { N.RideNodes.insert(G.Edges[size_t(E)].A); N.RideNodes.insert(G.Edges[size_t(E)].B); }
+	// ([smooth junctions stage 7] the height each node's roads meet at: the ground's there, then evened out between nodes a
+	// short road apart so none is steeper than NodeGrade from one node to the next, each moved half the excess (no more than
+	// NodeShiftMost off its ground; a node on the ride's road kept). Each road met the ground at its own node, and a 3 m link
+	// between two on a bank ran 2 m down at 68%, the junctions at each end stood on end, Kendal. WHOLE_NODELEVELOLD: as before)
+	N.NodeLevel.clear();
+#if defined(_MSC_VER)
+	static const bool NodeLevelOld = false;
+	static constexpr double NodeGrade = 0.15;
+#else
+	static const bool NodeLevelOld = std::getenv("WHOLE_NODELEVELOLD") != nullptr;
+	static const double NodeGrade = std::getenv("WHOLE_NODEGRADE") ? std::atof(std::getenv("WHOLE_NODEGRADE")) : 0.15;
+#endif
+	static constexpr double NodeShiftMost = 2.0;
+	if (!NodeLevelOld && Land)
+	{
+		std::vector<double> Ground(G.Nodes.size()), Lv(G.Nodes.size());
+		for (size_t Nd = 0; Nd < G.Nodes.size(); ++Nd)
+		{
+			const double Y = Land->Height(G.Nodes[Nd].X, G.Nodes[Nd].Z);
+			Ground[Nd] = Lv[Nd] = std::isnan(Y) ? std::nan("") : std::fmax(Y, 0.0);
+		}
+		for (int Round = 0; Round < 30; ++Round)
+		{
+			bool Moved = false;
+			for (const RoadEdge& Ed : G.Edges)
+			{
+				if (Ed.A == Ed.B || size_t(Ed.A) >= Lv.size() || size_t(Ed.B) >= Lv.size() || std::isnan(Lv[size_t(Ed.A)]) || std::isnan(Lv[size_t(Ed.B)])) continue;
+				const double Excess = std::fabs(Lv[size_t(Ed.A)] - Lv[size_t(Ed.B)]) - NodeGrade * Ed.Length;
+				if (Excess <= 0.01) continue;
+				const bool FixA = N.RideNodes.count(Ed.A) != 0, FixB = N.RideNodes.count(Ed.B) != 0;
+				if (FixA && FixB) continue;
+				const double Sg = Lv[size_t(Ed.A)] > Lv[size_t(Ed.B)] ? 1.0 : -1.0;   // (A the higher: down, B up)
+				const double Ma = FixA ? 0.0 : FixB ? Excess : Excess * 0.5, Mb = Excess - Ma;
+				const double Na = std::clamp(Lv[size_t(Ed.A)] - Sg * Ma, Ground[size_t(Ed.A)] - NodeShiftMost, Ground[size_t(Ed.A)] + NodeShiftMost);
+				const double Nb = std::clamp(Lv[size_t(Ed.B)] + Sg * Mb, Ground[size_t(Ed.B)] - NodeShiftMost, Ground[size_t(Ed.B)] + NodeShiftMost);
+				Moved = Moved || std::fabs(Na - Lv[size_t(Ed.A)]) > 1e-4 || std::fabs(Nb - Lv[size_t(Ed.B)]) > 1e-4;
+				Lv[size_t(Ed.A)] = Na;
+				Lv[size_t(Ed.B)] = Nb;
+			}
+			if (!Moved) break;
+		}
+		N.NodeLevel.swap(Lv);
+	}
 	for (size_t E = 0; E < G.Edges.size(); ++E)
 	{
 		if (N.OnRide[E] != 0) continue;
@@ -1539,7 +1583,15 @@ bool RidePlan::LaySide(int E, SideRoad& Side, std::vector<std::pair<int, unsigne
 		H[I] = std::fmax(std::isnan(Y) ? Last : Y, 0.0);
 		if (I > 0) Along[I] = Along[I - 1] + Line[I].DistanceTo(Line[I - 1]);
 	}
-	const double EndH[2] = {H.front(), H.back()};
+	double EndH[2] = {H.front(), H.back()};
+	// ([smooth junctions stage 7] at the height its node's roads meet at: see NodeLevel)
+	for (int End = 0; End < 2 && !Circuit; ++End)
+	{
+		const int Node = End == 0 ? Edge.A : Edge.B;
+		if (Meets[End] || size_t(Node) >= Net->NodeLevel.size() || std::isnan(Net->NodeLevel[size_t(Node)])) continue;
+		if ((End == 0 ? Line.front() : Line.back()).DistanceTo(G.Nodes[size_t(Node)]) > 1.0) continue;
+		EndH[End] = Net->NodeLevel[size_t(Node)];
+	}
 	// (its own bridges and tunnels, as the ride's road has its)
 	std::vector<char> Kind;
 	LevelSpans(Line, H, Kind, NBridges, NTunnels);
