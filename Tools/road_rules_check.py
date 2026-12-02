@@ -672,8 +672,10 @@ def judge_turns(rec, rep, area):
     al = [r[0] for r in road]
 
     def at(a):
-        i = min(max(bisect.bisect_left(al, a), 0), len(road) - 1)
-        return road[i][1], road[i][2]
+        i = min(max(bisect.bisect_left(al, a), 1), len(road) - 1)
+        a0, a1 = al[i - 1], al[i]
+        t = max(0.0, min(1.0, (a - a0) / (a1 - a0))) if a1 > a0 else 0.0
+        return road[i - 1][1] + (road[i][1] - road[i - 1][1]) * t, road[i - 1][2] + (road[i][2] - road[i - 1][2]) * t
 
     def laid_turn(a, before=30.0, after=30.0):
         p0, p1, p2 = at(a - before), at(a), at(a + after)
@@ -702,6 +704,36 @@ def judge_turns(rec, rep, area):
         if abs(real) >= 2 or abs(kind) >= 2:
             ok = real == 0 and abs(kind) <= 1 or kind == 0 and abs(real) <= 1 or (real > 0) == (kind > 0) and abs(real - kind) <= 1
             rep.check('G7', ok, w, abs(real - kind), f"said {kind:+d} where the laid road turns {math.degrees(-lt):+.0f} degrees ({real:+d})")
+    # G5: where the ride turns left or right at a junction (as the map's roads meet there: the sat nav's turn, not a
+    # bearing, not a roundabout), the road it rides turns there as a junction's corner, as a rider joins or leaves at the
+    # give-way line with a sharp turn, not swept across the corner
+    # (at the junction nearest each such turn; not where two junctions are within 15 m, the turn shared between them)
+    turned = []
+    for t in said:
+        if abs(t[1]) < 2 or t[2]:
+            continue
+        near = [m for m in nodes if abs(m[0] - t[0]) < 30.0 and not m[4]]
+        if not near:
+            continue
+        m = min(near, key=lambda m: abs(m[0] - t[0]))
+        if any(m2 is not m and abs(m2[0] - m[0]) < 15.0 for m2 in nodes):
+            rep.notes['turns shared between two junctions within 15 m'] += 1
+            continue
+        turned.append(m)
+    for n in turned:
+        lt = laid_turn(n[0], 25.0, 25.0) or 0.0
+        # (the tightest the laid road turns within 15 m of the junction: three points 2 m apart, the circle through them)
+        tight = 1e9
+        s_ = n[0] - 15.0
+        while s_ <= n[0] + 15.0:
+            p0, p1, p2 = at(s_ - 2.0), at(s_), at(s_ + 2.0)
+            a_, b_, c_ = math.hypot(p1[0] - p0[0], p1[1] - p0[1]), math.hypot(p2[0] - p1[0], p2[1] - p1[1]), math.hypot(p2[0] - p0[0], p2[1] - p0[1])
+            area2 = abs((p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]))
+            if area2 > 1e-6 and min(a_, b_) > 0.5:
+                tight = min(tight, a_ * b_ * c_ / (2.0 * area2))
+            s_ += 0.5
+        rep.check('G5', tight <= 9.0, wh(n[0]), min(tight, 50.0) - 6.0,
+                  f"turns {math.degrees(-lt):+.0f} degrees, never tighter than a {min(tight, 999):.0f} m radius within 15 m of the junction (a 6 m corner wanted)")
     for n in nodes:
         if n[4]:
             continue

@@ -13,7 +13,7 @@
 //                         against a one-way road (G2, roundabouts too: G3), takes a banned turn or a private road
 //                         between public ones (G4), and how many service roads it uses between public ones.
 //   {"t":"turns", ...}    [road rulebook G7] the sat nav's turns along the ride's road (along, which way, roundabout exit),
-//                         the ride's road as laid every 5 m (along, x, z), and its junctions (along, x, z, roads there).
+//                         the ride's road as laid every 1 m (along, x, z), and its junctions (along, x, z, roads there).
 // Coordinates are metres east (x) and south (z) of the junction's or stretch's middle. The checker judges; this
 // only measures, so the rules can change without building again.
 
@@ -369,7 +369,7 @@ static void TurnsRec(const RidePlan& Plan, std::string& Out)
 	bool Any = false;
 	for (const RoadPoint& P : Plan.Road)
 	{
-		if (P.Along - Last < 5.0) continue;
+		if (P.Along - Last < 1.0) continue;
 		Last = P.Along;
 		std::snprintf(Buf, sizeof(Buf), "%s[%.1f,%.2f,%.2f]", Any ? "," : "", P.Along, P.At.X, P.At.Z);
 		Out += Buf;
