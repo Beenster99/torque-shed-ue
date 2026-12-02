@@ -65,12 +65,12 @@ bool RidePlan::DualAcross(int Which, int Index, int OnlySide, DualHit& Out) cons
 		if (Gap < 0.3 || Gap > MedianWidest || Gap >= BestGap) continue;
 		// (the other half's surface at its edge on this side: the probe's side of it)
 		const double FarSide = Hit.Off >= 0.0 ? 1.0 : -1.0;
-		const double FarY = Hit.Height + RoadLine::CrossHeight(FarSide * Hit.Half, Hit.Half, Other[size_t(Hit.Index)].Bank);
+		const double FarY = Hit.Height + RoadLine::CrossHeight(FarSide * Hit.Half, Hit.Half, Other[size_t(Hit.Index)].Bank, Other[size_t(Hit.Index)].Crown);
 		BestGap = Gap;
 		Out.Side = Side;
 		Out.Which = Hit.Which;
 		Out.Gap = Gap;
-		Out.Near = P.Height + RoadLine::CrossHeight(double(Side) * P.Half, P.Half, P.Bank);
+		Out.Near = P.Height + RoadLine::CrossHeight(double(Side) * P.Half, P.Half, P.Bank, P.Crown);
 		Out.Far = FarY;
 		Out.FarAlong = Hit.Along;
 	}
@@ -89,7 +89,7 @@ double RidePlan::MedianGround(const NearHit& Hit) const
 	if (Out > D.Gap) return Nan;
 	// (this half's edge where the point is across from it, not at its nearest knot)
 	const double Bank = Pts[size_t(Hit.Index)].Bank;
-	D.Near = Hit.Height + RoadLine::CrossHeight(Hit.Off >= 0.0 ? Hit.Half : -Hit.Half, Hit.Half, Bank);
+	D.Near = Hit.Height + RoadLine::CrossHeight(Hit.Off >= 0.0 ? Hit.Half : -Hit.Half, Hit.Half, Bank, Pts[size_t(Hit.Index)].Crown);
 	return MedianAcross(D, Out);
 }
 

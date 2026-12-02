@@ -56,7 +56,7 @@ constexpr double MaxBank = 0.07;
 std::vector<double> BankOf(const std::vector<P2>& Line, const std::vector<double>& Speed);
 // How far above (+) or below the road's middle its surface is, Off metres to the left of the middle,
 // on a road Half wide each side banked Bank; past an edge, that edge's.
-double CrossHeight(double Off, double Half, double Bank);
+double CrossHeight(double Off, double Half, double Bank, double CrownK = 1.0);
 
 // A smooth road through Pts: knots Step apart, the ends kept. Fair is how far to fair at each of
 // Pts (empty: FairDefault all along).

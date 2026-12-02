@@ -396,14 +396,16 @@ std::vector<double> BankOf(const std::vector<P2>& Line, const std::vector<double
 	return Out;
 }
 
-double CrossHeight(double Off, double Half, double Bank)
+double CrossHeight(double Off, double Half, double Bank, double CrownK)
 {
+	// ([stage 7] CrownK: how much of the crown it has here, 0 flat: a side road's last metres into a junction)
+	const double Fall = Crown * std::clamp(CrownK, 0.0, 1.0);
 	const double Side = std::fmin(std::fmax(Off, -Half), Half);
 	// Each half's own slope outwards: the crown's fall, turned up to the bank on the outside of a bend
 	// (the fall taken out first) and steepened to it on the inside.
 	const double Tilt = Side >= 0.0 ? Bank : -Bank;   // + this half is the bend's outside
-	const double Share = std::fmin(std::fabs(Tilt) / Crown, 1.0);
-	const double Slope = Tilt >= 0.0 ? -Crown + (Tilt + Crown) * Share : -std::fmax(Crown, -Tilt);
+	const double Share = Fall > 1e-9 ? std::fmin(std::fabs(Tilt) / Fall, 1.0) : 1.0;
+	const double Slope = Tilt >= 0.0 ? -Fall + (Tilt + Fall) * Share : -std::fmax(Fall, -Tilt);
 	return std::fabs(Side) * Slope;
 }
 
