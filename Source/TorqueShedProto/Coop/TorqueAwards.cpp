@@ -86,6 +86,8 @@ void StepBike(UObject* Bike, const TorqueSim::BikeSim& Sim, const FTorqueDash& D
 	S.FrontSlip = Sim.Wheels[0].Kappa;
 	S.RearSlip = Sim.Wheels[1].Kappa;
 	S.Burnout = Sim.Burnout;
+	S.ToGiveWay = Dash.NavGiveWay;   // [road rulebook stage 6]
+	S.GiveWayStop = Dash.bNavGiveWayStop;
 	{
 		// [race tracks] The lap timer's best counted lap of this ride (Coop/TorqueLaps.h).
 		double LapSeconds = 0.0;
