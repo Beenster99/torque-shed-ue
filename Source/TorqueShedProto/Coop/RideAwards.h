@@ -37,6 +37,7 @@ enum Stat : int
 	Skid,           // the longest skid (a locked wheel), m
 	Burnout,        // the longest burnout, s
 	Safest,         // 0..100: % of miles within the limits, each off takes a tenth of what's left
+	Junctions,      // [road rulebook stage 6] 0..100: % of the give-way and stop lines on the planned road slowed or stopped at (0 none met)
 	BestLap,        // [race tracks] the best counted lap of any circuit, s (smaller is better; 0 none)
 	Count
 };
@@ -68,6 +69,7 @@ inline const StatInfo& Info(int S)
 		{"Longest skid", "Furthest on a locked wheel", Unit::Metres},
 		{"Best burnout", "The longest burnout", Unit::Seconds},
 		{"Safest rider", "Kept to the limits and stayed on", Unit::Score},
+		{"Best at junctions", "Slowed at every give-way line, stopped at every stop", Unit::Percent},
 		{"Best lap", "The fastest lap of a race circuit", Unit::LapTime, true},
 	};
 	return Table[S >= 0 && S < Count ? S : 0];
@@ -89,6 +91,8 @@ struct Sample
 	double FrontSlip = 0.0, RearSlip = 0.0;   // slip ratio: about -1 locked, + spinning
 	double Burnout = 0.0;        // 0..1, the back tyre spinning on the spot
 	double BestLap = 0.0;        // [race tracks] the ride's best counted lap so far, s (0 none: the lap timer's)
+	double ToGiveWay = -1.0;     // [road rulebook stage 6] the sat nav's next give-way or stop line across the rider's lane, m (-1 none near)
+	bool GiveWayStop = false;    // (and whether it is a stop line)
 };
 
 class Tracker
@@ -158,6 +162,28 @@ public:
 			if (!S.OffRoute && !S.RearOffRoad) OnRouteM += Dist;
 			V[Accurate] = RouteM > 200.0 ? 100.0 * OnRouteM / RouteM : 0.0;
 		}
+		// [road rulebook stage 6] At each give-way or stop line on the planned road: slowed to 10 mph or less (a give-way)
+		// or stopped (a stop) in its last 15 m. Met when it was under 4 m ahead and then is gone (passed).
+		{
+			const bool bNear = S.HaveRoute && !S.OffRoute && S.ToGiveWay >= 0.0 && S.ToGiveWay <= 15.0;
+			if (bNear)
+			{
+				if (LineTo < 0.0 || S.ToGiveWay > LineTo + 10.0) LineMin = Sp;   // (a new line)
+				LineMin = std::min(LineMin, Sp);
+				bLineStop = S.GiveWayStop;
+				LineTo = S.ToGiveWay;
+			}
+			else if (LineTo >= 0.0)
+			{
+				if (LineTo < 4.0 && S.HaveRoute && !S.OffRoute)
+				{
+					Lines += 1.0;
+					if (LineMin <= (bLineStop ? 1.0 : 4.5)) LinesKept += 1.0;
+					V[Junctions] = 100.0 * LinesKept / Lines;
+				}
+				LineTo = -1.0;
+			}
+		}
 		// Within the limits: no more than a tenth over (and 1 m/s for the speedo).
 		if (S.LimitMs > 1.0 && Sp > 2.0)
 		{
@@ -173,6 +199,8 @@ private:
 	double WheelieT = 0.0, WheelieM = 0.0, StoppieT = 0.0, StoppieM = 0.0, SkidT = 0.0, SkidM = 0.0;
 	double AirT = 0.0, BurnT = 0.0;
 	double RouteM = 0.0, OnRouteM = 0.0, LimitM = 0.0, LegalM = 0.0;
+	double LineTo = -1.0, LineMin = 0.0, Lines = 0.0, LinesKept = 0.0;   // [road rulebook stage 6] the line ahead; lines met, kept
+	bool bLineStop = false;
 
 	static void Spell(bool bOn, double Dt, double Dist, double& T, double& M, double MinT, double& Best)
 	{

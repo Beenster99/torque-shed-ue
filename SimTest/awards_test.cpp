@@ -142,6 +142,35 @@ int main()
 		Short.Step(Ride(10.0));
 		Check(Short.V[Safest] == 0.0, "no score for no ride");
 	}
+	std::printf("Junctions\n");
+	{
+		// [road rulebook stage 6] up to a give-way line at 20 m/s, slowing to 4 m/s by it; then through a stop line at 6 m/s
+		Tracker T;
+		const auto Up = [&T](double From, double To, double Speed, bool Stop)
+		{
+			for (double D = From; D >= To; D -= 1.0)
+			{
+				Sample S = Ride(Speed);
+				S.HaveRoute = true;
+				S.ToGiveWay = D;
+				S.GiveWayStop = Stop;
+				T.Step(S);
+			}
+			Sample Past = Ride(Speed);
+			Past.HaveRoute = true;
+			T.Step(Past);
+		};
+		Up(40.0, 16.0, 20.0, false);
+		Up(15.0, 0.0, 4.0, false);
+		Check(std::fabs(T.V[Junctions] - 100.0) < 0.01, "slowed to 9 mph at a give-way line: kept");
+		Up(40.0, 0.0, 6.0, true);
+		Check(std::fabs(T.V[Junctions] - 50.0) < 0.01, "through a stop line at 13 mph: not kept, 1 of 2");
+		Up(40.0, 30.0, 6.0, false);
+		Check(std::fabs(T.V[Junctions] - 50.0) < 0.01, "a line the sat nav stopped saying 30 m off (off the route): not met");
+		Tracker None;
+		None.Step(Ride(10.0));
+		Check(None.V[Junctions] == 0.0, "no lines met: no score");
+	}
 	std::printf("Scoring\n");
 	{
 		// Three riders. Ann the fastest, Bob the wheelies, Cat the offs.
