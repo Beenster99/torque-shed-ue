@@ -1613,11 +1613,69 @@ bool RidePlan::LaySide(int E, SideRoad& Side, std::vector<std::pair<int, unsigne
 	// first end pulled three quarters of the way to the far end's height, a metre and more off the
 	// junction every other road there meets at, so the ground, cut to the junction, buried it)
 	const double EaseOver = std::fmax(1.0, std::fmin(30.0, Side.Length * 0.5));
+	// ([stage 7] and held at that height for as long as it runs alongside another road from that node, its tarmac
+	// overlapping the other's: two roads parting at a narrow fork each rose to its own ground at once, and across the
+	// wedge where both lie they stood 10-20 cm apart, Skipton. Both held at the node's level till they part, they agree.
+	// WHOLE_TOGETHEROLD: as before)
+#if defined(_MSC_VER)
+	static constexpr bool TogetherOld = false;
+#else
+	static const bool TogetherOld = std::getenv("WHOLE_TOGETHEROLD") != nullptr;
+#endif
+#if defined(_MSC_VER)
+	static constexpr double TogetherCos = 0.82;
+#else
+	static const double TogetherCos = std::cos((std::getenv("WHOLE_TOGETHERANGLE") ? std::atof(std::getenv("WHOLE_TOGETHERANGLE")) : 35.0) * 3.14159265358979 / 180.0);
+#endif
+	double Together[2] = {0.0, 0.0};
+	for (int End = 0; End < 2 && !TogetherOld && !Circuit; ++End)
+	{
+		const int Node = End == 0 ? Edge.A : Edge.B;
+		if (Meets[End] || size_t(Node) >= G.Adjacent.size() || G.Adjacent[size_t(Node)].size() < 3) continue;
+		const RoadX::Across Own = RoadX::Of(G, int(E), RoadLine::WidthOf(Class));
+		for (size_t Step = 0; Step < Line.size(); ++Step)
+		{
+			const size_t I = End == 0 ? Step : Line.size() - 1 - Step;
+			const double From = End == 0 ? Along[I] : Side.Length - Along[I];
+			if (From > std::fmin(40.0, Side.Length * 0.5)) break;
+			bool Near = false;
+			for (const int O : G.Adjacent[size_t(Node)])
+			{
+				if (O == int(E) || Near) continue;
+				const RoadEdge& Oe = G.Edges[size_t(O)];
+				// (only a narrow fork's: roads that leave the node within TogetherAngle of each other)
+				const auto Heading = [&](const std::vector<P2>& L, bool FromFront)
+				{
+					const P2 Start = FromFront ? L.front() : L.back();
+					P2 Far = Start;
+					for (size_t Q = 0; Q < L.size(); ++Q)
+					{
+						Far = FromFront ? L[Q] : L[L.size() - 1 - Q];
+						if (Far.DistanceTo(Start) >= 8.0) break;
+					}
+					return Far - Start;
+				};
+				const P2 Ha = Heading(Edge.Line, End == 0), Hb = Heading(Oe.Line, Oe.A == Node);
+				const double Na = std::hypot(Ha.X, Ha.Z), Nb = std::hypot(Hb.X, Hb.Z);
+				if (Na < 1e-6 || Nb < 1e-6 || (Ha.X * Hb.X + Ha.Z * Hb.Z) / (Na * Nb) < TogetherCos) continue;
+				const double Reach = Own.Half + RoadX::Of(G, O, RoadLine::WidthOf(G.ClassOf(O))).Half + 0.3;
+				for (size_t K = 0; K + 1 < Oe.Line.size() && !Near; ++K)
+				{
+					const P2 A = Oe.Line[K], B = Oe.Line[K + 1], D = B - A;
+					const double L2 = D.X * D.X + D.Z * D.Z;
+					const double T = L2 > 1e-9 ? std::clamp(((Line[I].X - A.X) * D.X + (Line[I].Z - A.Z) * D.Z) / L2, 0.0, 1.0) : 0.0;
+					Near = Line[I].DistanceTo(A + D * T) < Reach;
+				}
+			}
+			if (!Near) break;
+			Together[End] = From;
+		}
+	}
 	for (size_t I = 0; I < Line.size(); ++I)
 		for (int End = 0; End < 2; ++End)
 		{
 			if (Meets[End] || Circuit) continue;   // ([circuits, build 169] CircuitGround's agrees at every junction: easing flattened each end)
-			const double From = End == 0 ? Along[I] : Side.Length - Along[I];
+			const double From = std::fmax(0.0, (End == 0 ? Along[I] : Side.Length - Along[I]) - Together[End]);
 			H[I] += (EndH[End] - H[I]) * (1.0 - Smooth01(From / EaseOver));
 		}
 	// (no ramp steeper than 1 in 5 from all that, then the ride's road's own height where it is near)
