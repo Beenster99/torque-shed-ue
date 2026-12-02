@@ -1509,6 +1509,7 @@ bool RidePlan::CutRow(const std::vector<RoadPoint>& Pts, double Along, RoadPoint
 	P.Height = A.Height + (B.Height - A.Height) * T;
 	P.Half = A.Half + (B.Half - A.Half) * T;
 	P.Bank = A.Bank + (B.Bank - A.Bank) * T;
+	P.Crown = A.Crown + (B.Crown - A.Crown) * T;
 	const P2 D = B.At - A.At;
 	const double L = D.Length();
 	Dir = L > 1e-9 ? D * (1.0 / L) : P2(0.0, -1.0);
@@ -1631,7 +1632,7 @@ void RidePlan::WholePieceIn(int Ji, RideMesh& Out, WholeShape* Shape) const
 		{
 			const double V = D.X * M.RoadLeft.X + D.Z * M.RoadLeft.Z;
 			// (RoadPiece's offsets are to the left as the road's points run, its bank the same way)
-			return M.P.Height + U * M.Rise + RoadLine::CrossHeight(V, M.P.Half, M.P.Bank);
+			return M.P.Height + U * M.Rise + RoadLine::CrossHeight(V, M.P.Half, M.P.Bank, M.P.Crown);
 		}
 		const double Long = M.Pts->back().Along;
 		const double Along = std::clamp(M.End == 0 ? M.Base + U : M.Base - U, 0.0, Long);
@@ -1641,7 +1642,7 @@ void RidePlan::WholePieceIn(int Ji, RideMesh& Out, WholeShape* Shape) const
 		CutRow(*M.Pts, Along, P, Dir, Rise);
 		const P2 Dp = At - P.At;
 		const double V = Dp.X * Dir.Z - Dp.Z * Dir.X;
-		return P.Height + RoadLine::CrossHeight(V, P.Half, P.Bank);
+		return P.Height + RoadLine::CrossHeight(V, P.Half, P.Bank, P.Crown);
 	};
 	// ([smooth junctions stage 6] an arm's own surface at a point, read off its laid points: paint run out past its mouth)
 	const auto ArmTop = [](const MouthLine& M, const P2& At)
@@ -1654,7 +1655,7 @@ void RidePlan::WholePieceIn(int Ji, RideMesh& Out, WholeShape* Shape) const
 		double Rise = 0.0;
 		CutRow(*M.Pts, Along, P, Dir, Rise);
 		const P2 Dp = At - P.At;
-		return P.Height + RoadLine::CrossHeight(Dp.X * Dir.Z - Dp.Z * Dir.X, P.Half, P.Bank);
+		return P.Height + RoadLine::CrossHeight(Dp.X * Dir.Z - Dp.Z * Dir.X, P.Half, P.Bank, P.Crown);
 	};
 	const auto MouthEnds = [](const MouthLine& M, P2& A, P2& B) { A = M.P.At + M.Left * M.P.Half; B = M.P.At - M.Left * M.P.Half; };
 	// (weighted by nearness to each road's middle line, as the ground under them is cut to the nearest road: but on a
@@ -1764,7 +1765,7 @@ void RidePlan::WholePieceIn(int Ji, RideMesh& Out, WholeShape* Shape) const
 			const double Wt = Dq <= Half ? 1.0 : 1.0 - Ease01((Dq - Half) / 1.5);
 			const double L = std::sqrt(L2);
 			const double V = ((At.X - Q.X) * D.Z - (At.Z - Q.Z) * D.X) / L;   // (to its left as its points run)
-			const double H = Fb.A.Height + (Fb.B.Height - Fb.A.Height) * T + RoadLine::CrossHeight(std::clamp(V, -Half, Half), Half, Fb.A.Bank + (Fb.B.Bank - Fb.A.Bank) * T);
+			const double H = Fb.A.Height + (Fb.B.Height - Fb.A.Height) * T + RoadLine::CrossHeight(std::clamp(V, -Half, Half), Half, Fb.A.Bank + (Fb.B.Bank - Fb.A.Bank) * T, Fb.A.Crown + (Fb.B.Crown - Fb.A.Crown) * T);
 			const double Wf = std::pow(Wt, 4.0) + 1e-9;   // (a road's own segments meet at its points; two roads ease across)
 			// (as drawn, settled where it joins another)
 			double Hj = H;

@@ -1343,9 +1343,9 @@ bool RidePlan::NearestOf(double X, double Z, const NearOpts& Opts, NearHit& Hit)
 				const double Len = std::sqrt(L2);
 				const double Off = Len > 1e-9 ? ((X - Px) * Ab.Z - (Z - Pz) * Ab.X) / Len : 0.0;
 				Hit.Off = Off;
-				const double BankHere = Pa.Bank + (Pb.Bank - Pa.Bank) * T;
-				Hit.Cross = RoadLine::CrossHeight(Off, HalfHere, BankHere);
-				Hit.Fall = HalfHere > 1e-6 ? std::fmax(0.0, -RoadLine::CrossHeight(Off >= 0.0 ? HalfHere : -HalfHere, HalfHere, BankHere) / HalfHere) : 0.0;
+				const double BankHere = Pa.Bank + (Pb.Bank - Pa.Bank) * T, CrownHere = Pa.Crown + (Pb.Crown - Pa.Crown) * T;
+				Hit.Cross = RoadLine::CrossHeight(Off, HalfHere, BankHere, CrownHere);
+				Hit.Fall = HalfHere > 1e-6 ? std::fmax(0.0, -RoadLine::CrossHeight(Off >= 0.0 ? HalfHere : -HalfHere, HalfHere, BankHere, CrownHere) / HalfHere) : 0.0;
 			}
 		}
 	return Hit.Index >= 0;
@@ -1753,6 +1753,22 @@ bool RidePlan::LaySide(int E, SideRoad& Side, std::vector<std::pair<int, unsigne
 		else if (Kind[I] != 0 || Main[I].Deck || Main[I].Bore) Apart[I] = 0.0;
 	}
 	for (size_t I = 1; I < Line.size(); ++I) Apart[I] = std::fmin(Apart[I], Apart[I - 1] + (Along[I] - Along[I - 1]));
+	// ([stage 7] which ends are at a junction, for its crown eased out there: on the ride's road, or at a node three or more roads meet at)
+#if defined(_MSC_VER)
+	static constexpr bool CrownOld = false;
+	static constexpr double CrownFlat = 6.0, CrownFade = 20.0, CrownLeast = 0.0;
+#else
+	static const bool CrownOld = std::getenv("WHOLE_CROWNOLD") != nullptr;
+	static const double CrownFlat = std::getenv("WHOLE_CROWNFLAT") ? std::atof(std::getenv("WHOLE_CROWNFLAT")) : 6.0;
+	static const double CrownFade = std::getenv("WHOLE_CROWNFADE") ? std::atof(std::getenv("WHOLE_CROWNFADE")) : 20.0;
+	static const double CrownLeast = std::getenv("WHOLE_CROWNLEAST") ? std::atof(std::getenv("WHOLE_CROWNLEAST")) : 0.0;
+#endif
+	bool Ends[2] = {Meets[0], Meets[1]};
+	for (int End = 0; End < 2; ++End)
+	{
+		const int Node = End == 0 ? Edge.A : Edge.B;
+		if (size_t(Node) < G.Adjacent.size() && G.Adjacent[size_t(Node)].size() >= 3) Ends[End] = true;
+	}
 	for (size_t I = Line.size(); I-- > 1;) Apart[I - 1] = std::fmin(Apart[I - 1], Apart[I] + (Along[I] - Along[I - 1]));
 	for (size_t I = 0; I < Line.size(); ++I)
 	{
@@ -1782,6 +1798,13 @@ bool RidePlan::LaySide(int E, SideRoad& Side, std::vector<std::pair<int, unsigne
 		// ([circuits, build 169] a circuit's track keeps its tilt to its ends: CircuitTilts' agrees with the next piece's
 		// there, and fading it out at every junction rolled the edges up and down)
 		P.Bank = Banks[I] * (1.0 - Meeting) * (Circuit ? 1.0 : Smooth01(std::fmin(Along[I], Side.Length - Along[I]) / 20.0));
+		// ([stage 7] and its crown eased out into each end at a junction: two crowned roads overlapping at a mouth
+		// stood 8-15 cm apart across their overlap, a lip; flat, each lies on the other. WHOLE_CROWNOLD: as before)
+		if (!CrownOld && !Circuit && CrownFade > 0.0)
+		{
+			const double FromEnd = std::fmin(Ends[0] ? Along[I] : 1e18, Ends[1] ? Side.Length - Along[I] : 1e18);
+			P.Crown = CrownLeast + (1.0 - CrownLeast) * Smooth01((FromEnd - CrownFlat) / CrownFade);
+		}
 		Side.Pts.push_back(P);
 	}
 	// Its mouths: from each end on the ride's road, out to where its middle leaves that road's edge.
@@ -3213,6 +3236,7 @@ void RidePlan::JoinSegs(int Which, double X0, double Z0, double X1, double Z1, J
 				J.HalfA = Pa.Half; J.HalfB = Pb.Half;
 				J.HeightA = Pa.Height; J.HeightB = Pb.Height;
 				J.BankA = Pa.Bank; J.BankB = Pb.Bank;
+				J.CrownA = Pa.Crown; J.CrownB = Pb.Crown;
 				const int Index = int(Out.Segs.size());
 				Out.Segs.push_back(J);
 				const int Gx0 = std::max(0, int(std::floor((Sx0 - X0) / JoinCell))), Gx1 = std::min(Out.Nx - 1, int(std::floor((Sx1 - X0) / JoinCell)));
@@ -3253,7 +3277,7 @@ bool RidePlan::NearestIn(const JoinSet& Set, const P2& At, bool MainOnly, JoinHi
 		Hit.Height = J.HeightA + (J.HeightB - J.HeightA) * T;
 		const double Len = std::sqrt(L2);
 		const double Off = Len > 1e-9 ? ((At.X - Px) * Ab.Z - (At.Z - Pz) * Ab.X) / Len : 0.0;
-		Hit.Cross = RoadLine::CrossHeight(Off, HalfHere, J.BankA + (J.BankB - J.BankA) * T);
+		Hit.Cross = RoadLine::CrossHeight(Off, HalfHere, J.BankA + (J.BankB - J.BankA) * T, J.CrownA + (J.CrownB - J.CrownA) * T);
 		Hit.Dir = Len > 1e-9 ? Ab * (1.0 / Len) : P2(0.0, -1.0);
 	}
 	return Hit.Which >= 0 && Hit.Dist - Hit.Half <= JoinLean;
@@ -3478,6 +3502,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 		int Park = 0;           // [OSM stage 5D] (RoadPoint's)
 		bool Deck = false;
 		double Bank = 0.0;
+		double Crown = 1.0;   // [stage 7] (RoadPoint's)
 		bool Bore = false, Mouth = false;   // in a tunnel; at one of its ends
 		double Line = 1e3, Brake = 0.0;     // [circuits, build 169] (CircuitLine's)
 	};
@@ -3508,6 +3533,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 		R.Along = P.Along;
 		R.Deck = P.Bridge;
 		R.Bank = P.Bank;
+		R.Crown = P.Crown;
 		R.Bore = P.Tunnel;
 		if (R.Bore)
 		{
@@ -3534,7 +3560,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			const double Nl = std::sqrt(1.0 + Rise * Rise);
 			Row R;
 			R.At = P.At; R.Left = P2(Dir.Z, -Dir.X); R.Height = P.Height; R.Half = P.Half; R.Lanes = P.Lanes; R.OneWay = P.OneWay;
-			R.Shoulder = P.Shoulder; R.Near = P.Near; R.Park = P.Park; R.Along = P.Along; R.Deck = P.Bridge; R.Bank = P.Bank; R.Bore = P.Tunnel;
+			R.Shoulder = P.Shoulder; R.Near = P.Near; R.Park = P.Park; R.Along = P.Along; R.Deck = P.Bridge; R.Bank = P.Bank; R.Crown = P.Crown; R.Bore = P.Tunnel;
 			R.Nx = -Dir.X * Rise / Nl; R.Ny = 1.0 / Nl; R.Nz = -Dir.Z * Rise / Nl;
 			return R;
 		};
@@ -3702,7 +3728,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			}
 		}
 		const P2 At = R.At + R.Left * Off;
-		const double Y = Settle(R, At, R.Height + RoadLine::CrossHeight(Off, R.Half, R.Bank));
+		const double Y = Settle(R, At, R.Height + RoadLine::CrossHeight(Off, R.Half, R.Bank, R.Crown));
 		M.Pos.push_back(float(At.X - M.OriginX)); M.Pos.push_back(float(Y + Lift)); M.Pos.push_back(float(At.Z - M.OriginZ));
 		M.Nrm.push_back(float(R.Nx)); M.Nrm.push_back(float(R.Ny)); M.Nrm.push_back(float(R.Nz));
 		M.Uv.push_back(float(Off / 4.0)); M.Uv.push_back(float((R.Along - AlongBase) / 4.0));
@@ -3745,7 +3771,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 		{
 			const double Off = S * (R.Half + To);
 			const P2 At = R.At + R.Left * Off;
-			const double Y = Settle(R, At, R.Height + RoadLine::CrossHeight(Off, R.Half, R.Bank));
+			const double Y = Settle(R, At, R.Height + RoadLine::CrossHeight(Off, R.Half, R.Bank, R.Crown));
 			const double Drawn = LandDrawnAt(At.X, At.Z, &LandCache);
 			const double Lift = std::isnan(Drawn) ? -ShoulderDrop : std::clamp(Drawn - MeetUnder - Y, -ShoulderDrop, Highest);
 			Put(R, Off, Lift, MeetGrass);
@@ -3828,7 +3854,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 	{
 		const double E = R.Half, W = E + TubeSide;
 		const double Sq = Squash(R);
-		const double EdgeL = R.Height + RoadLine::CrossHeight(E, R.Half, R.Bank), EdgeR = R.Height + RoadLine::CrossHeight(-E, R.Half, R.Bank);
+		const double EdgeL = R.Height + RoadLine::CrossHeight(E, R.Half, R.Bank, R.Crown), EdgeR = R.Height + RoadLine::CrossHeight(-E, R.Half, R.Bank, R.Crown);
 		std::vector<P3> Pts3;
 		Pts3.push_back(Across(R, E, EdgeL));
 		Pts3.push_back(Across(R, W, EdgeL - 0.1));
@@ -4090,6 +4116,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			R.Along += (To.Along - From.Along) * T;
 			R.Half += (To.Half - From.Half) * T;
 			R.Bank += (To.Bank - From.Bank) * T;
+			R.Crown += (To.Crown - From.Crown) * T;
 			return R;
 		};
 		bool NoShoulder[2] = {false, false};   // left, right
@@ -4675,7 +4702,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			const auto Corner = [&Settle](const Row& R, double Off, double Lift)
 			{
 				const P2 At = R.At + R.Left * Off;
-				return RideSceneBits::At3(At.X, Settle(R, At, R.Height + RoadLine::CrossHeight(Off, R.Half, R.Bank)) + Lift, At.Z);
+				return RideSceneBits::At3(At.X, Settle(R, At, R.Height + RoadLine::CrossHeight(Off, R.Half, R.Bank, R.Crown)) + Lift, At.Z);
 			};
 			const auto Face = [&](double A0, double B0, double A1, double B1, double LiftA, double LiftB, const RideSceneBits::P3& Toward, float Moss, bool BothSides)
 			{
@@ -4835,7 +4862,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 				NearHit Hit;
 				if (!NearestOf(At.X, At.Z, Oth, Hit) || Hit.Dist > Hit.Half + 0.5) return -0.004;
 				const double Theirs = Hit.Which == 0 ? Hit.Height + Hit.Cross : JoinedHeight(Hit.Which, At, Hit.Height + Hit.Cross);
-				const double Own = Settle(R, At, R.Height + RoadLine::CrossHeight(Off, R.Half, R.Bank));
+				const double Own = Settle(R, At, R.Height + RoadLine::CrossHeight(Off, R.Half, R.Bank, R.Crown));
 				const double D = Theirs - Own;
 				return std::fabs(D) < 1.0 ? D - 0.012 : -0.004;
 			};
@@ -4926,7 +4953,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 					if (!EdgeSettleOld && Which > 0)
 						for (const Row* Q : {&A, &B})
 						{
-							const double Off = S * Q->Half, Base = Q->Height + RoadLine::CrossHeight(Off, Q->Half, Q->Bank);
+							const double Off = S * Q->Half, Base = Q->Height + RoadLine::CrossHeight(Off, Q->Half, Q->Bank, Q->Crown);
 							EdgeSettles = EdgeSettles || std::fabs(Settle(*Q, Q->At + Q->Left * Off, Base) - Base) > 1e-4;
 						}
 					const int Steps = std::max(1, int(std::ceil((Sb.Along - Sa.Along) / 1.5)));
@@ -4946,7 +4973,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 							const double U = std::clamp((Rw.Along - A.Along) / (B.Along - A.Along), 0.0, 1.0);
 							const auto Gap = [&](const Row& Q)
 							{
-								const double Base = Q.Height + RoadLine::CrossHeight(Off, Q.Half, Q.Bank);
+								const double Base = Q.Height + RoadLine::CrossHeight(Off, Q.Half, Q.Bank, Q.Crown);
 								return Settle(Q, Q.At + Q.Left * Off, Base) - Base;
 							};
 							return Gap(A) + (Gap(B) - Gap(A)) * U - Gap(Rw);
@@ -5166,6 +5193,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 				R.Along += (Bt.B.Along - Bt.A.Along) * T;
 				R.Half += (Bt.B.Half - Bt.A.Half) * T;
 				R.Bank += (Bt.B.Bank - Bt.A.Bank) * T;
+				R.Crown += (Bt.B.Crown - Bt.A.Crown) * T;
 				return R;
 			};
 			// (offsets out from each row's edge; Strip wants them across the road, the greater first)
@@ -5816,11 +5844,11 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 					{
 						const P2 At = A.At + (B.At - A.At) * T;
 						const P2 Lf = A.Left + (B.Left - A.Left) * T;
-						const double H = A.Half + (B.Half - A.Half) * T, Y = A.Height + (B.Height - A.Height) * T, Bk = A.Bank + (B.Bank - A.Bank) * T;
+						const double H = A.Half + (B.Half - A.Half) * T, Y = A.Height + (B.Height - A.Height) * T, Bk = A.Bank + (B.Bank - A.Bank) * T, Cw = A.Crown + (B.Crown - A.Crown) * T;
 						const double FromEnd = Half - std::fabs(std::clamp(U, -Half, Half));
 						const double Deep = S.Depth * std::clamp(FromEnd / 5.0, 0.15, 1.0);
 						In = At + Lf * (SideA * (H - 0.05));
-						InY = Y + RoadLine::CrossHeight(SideA * H, H, Bk) + 0.004;
+						InY = Y + RoadLine::CrossHeight(SideA * H, H, Bk, Cw) + 0.004;
 						Far = At + Lf * (SideA * (H + Deep));
 						const double G = Ground(Far.X, Far.Z);
 						FarY = (std::isnan(G) ? InY : G) + 0.05;
@@ -5940,7 +5968,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 					const Row& R = Rows[size_t(K)];
 					const double Off = Side * (R.Half + 0.15 + ParapetFootHalf);
 					const P2 At = R.At + R.Left * Off;
-					const RideSceneBits::P3 Q = RideSceneBits::At3(At.X, R.Height + RoadLine::CrossHeight(Side * R.Half, R.Half, R.Bank), At.Z);
+					const RideSceneBits::P3 Q = RideSceneBits::At3(At.X, R.Height + RoadLine::CrossHeight(Side * R.Half, R.Half, R.Bank, R.Crown), At.Z);
 					if (!Line.empty() && std::hypot(Q.X - Line.back().X, Q.Z - Line.back().Z) < 0.05) continue;
 					Dist.push_back(Line.empty() ? 0.0 : Dist.back() + std::hypot(Q.X - Line.back().X, Q.Z - Line.back().Z));
 					Line.push_back(Q);

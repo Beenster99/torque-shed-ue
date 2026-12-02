@@ -72,6 +72,7 @@ struct RoadPoint
 	bool Bridge = false;   // on a bridge: the road is a deck over the land as it lies
 	bool Tunnel = false;   // in a tunnel: the road runs in a tube with the hill laid back over it
 	double Bank = 0.0;     // how it is tilted across (RoadLine::CrossHeight), + the left side the higher
+	double Crown = 1.0;    // [stage 7] how much of the crown it has (RoadLine::CrossHeight's CrownK): less into a junction
 	int Lanes = 0;         // [OSM stage 5] mapped lanes across the whole road (0: the rule's; RoadX)
 	bool OneWay = false;   // [OSM stage 5] no centre line
 	bool Dual = false;     // [OSM stage 5C] one half of a dual carriageway: a central reservation on its offside
@@ -668,7 +669,7 @@ public:
 		int Which = 0;
 		long long Cx = 0, Cz = 0;   // the NearCell square it is filed under
 		P2 A, B;
-		double HalfA = 0.0, HalfB = 0.0, HeightA = 0.0, HeightB = 0.0, BankA = 0.0, BankB = 0.0;
+		double HalfA = 0.0, HalfB = 0.0, HeightA = 0.0, HeightB = 0.0, BankA = 0.0, BankB = 0.0, CrownA = 1.0, CrownB = 1.0;
 	};
 	struct JoinSet
 	{
