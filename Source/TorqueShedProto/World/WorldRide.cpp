@@ -202,7 +202,8 @@ std::shared_ptr<RidePlan> RidePlan::Make(CellStore& Store, HeightStore& Heights,
 		}
 		if (!Snapped) { if (Attempt == 1) return R; continue; }
 		Tell("Finding the way by road");
-		const std::vector<double> Costs = Route::EdgeCosts(G0, R->Request.Mode);
+		std::vector<double> Costs = Route::EdgeCosts(G0, R->Request.Mode);
+		BiasToFollow(G0, Want.Follow, Costs);   // [co-op] the host's road, where a guest plans it
 		Steps.clear();
 		R->Ferry.reset();
 		bool Through = true;
@@ -273,13 +274,51 @@ std::shared_ptr<RidePlan> RidePlan::Make(CellStore& Store, HeightStore& Heights,
 	for (const RideStep& St : Steps) PinsEnd += G.Edges[size_t(St.Edge)].Length;
 	if (!R->Ferry)   // ([ferries stage 5] none past a ferry's slipway: the ride's road ends there)
 	{
-		const std::vector<double> Costs = Route::EdgeCosts(G, R->Request.Mode);
+		std::vector<double> Costs = Route::EdgeCosts(G, R->Request.Mode);
+		BiasToFollow(G, Want.Follow, Costs);
 		const std::vector<RideStep> Tail = RunOut(G, Steps, Costs);
 		Steps.insert(Steps.end(), Tail.begin(), Tail.end());
 	}
 	R->RunOutFrom = PinsEnd;
 	R->MadeSteps = Steps;
 	return LayOut(R, Store, Heights, Tell, nullptr);
+}
+
+std::vector<Geo> RidePlan::FollowPoints() const
+{
+	std::vector<Geo> Out;
+	const Region& G = Area.Roads;
+	if (MadeSteps.empty()) return Out;
+	const Frame F = G.FrameOf();
+	const auto Add = [&](int Node)
+	{
+		if (Node < 0 || size_t(Node) >= G.Nodes.size()) return;
+		Out.push_back(F.ToGeo(G.Nodes[size_t(Node)].X, G.Nodes[size_t(Node)].Z));
+	};
+	Add(MadeSteps.front().From);
+	for (const RideStep& St : MadeSteps) Add(St.To);
+	return Out;
+}
+
+void RidePlan::BiasToFollow(const Region& G, const std::vector<Geo>& Follow, std::vector<double>& Costs)
+{
+	if (Follow.size() < 2 || Costs.size() != G.Edges.size()) return;
+	const Frame F = G.FrameOf();
+	// (each junction found on this map: the same OSM node, so within a metre or two of the host's after rounding)
+	std::vector<int> Snap;
+	Snap.reserve(Follow.size());
+	for (const Geo& P : Follow)
+	{
+		const P2 At = F.FromGeo(P.Lat, P.Lon);
+		Snap.push_back(G.NearestNode(At.X, At.Z, 8.0));
+	}
+	const auto Key = [](int A, int B) { return (static_cast<long long>(std::min(A, B)) << 32) | static_cast<long long>(static_cast<unsigned>(std::max(A, B))); };
+	std::unordered_set<long long> Pairs;
+	for (size_t I = 0; I + 1 < Snap.size(); ++I)
+		if (Snap[I] >= 0 && Snap[I + 1] >= 0 && Snap[I] != Snap[I + 1]) Pairs.insert(Key(Snap[I], Snap[I + 1]));
+	if (Pairs.empty()) return;
+	for (size_t E = 0; E < G.Edges.size(); ++E)
+		if (G.Edges[E].A != G.Edges[E].B && Pairs.count(Key(G.Edges[E].A, G.Edges[E].B)) != 0) Costs[E] *= FollowBias;
 }
 
 std::shared_ptr<RidePlan> RidePlan::LayOut(const std::shared_ptr<RidePlan>& R, CellStore& Store, HeightStore& Heights,

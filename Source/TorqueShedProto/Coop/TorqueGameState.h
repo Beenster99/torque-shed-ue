@@ -340,6 +340,11 @@ public:
 	UPROPERTY(Replicated) FString RideJourney;
 	UPROPERTY(Replicated) FString RideJourneyBy;
 	UPROPERTY(Replicated) int32 RideJourneyById = -1;
+	// [co-op, beenster Dec 3: "we should not be taken on different routes"] The host's road for RideJourney
+	// as the host's game found it: the journey's code, then its Route::FollowCode, on a line each. Each
+	// guest's game plans along it (RouteRequest::Follow), so everyone rides the same roads even where the
+	// machines' maps differ. Set by the host's ATorquePlayerController once its plan of the code is made.
+	UPROPERTY(Replicated) FString RideFollow;
 	void SetRideJourney(const FString& CodeAndName, const FString& By = FString(), int32 ById = -1)
 	{
 		if (!HasAuthority()) return;

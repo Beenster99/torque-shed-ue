@@ -369,6 +369,108 @@ bool FromCode(const std::string& Text, RouteRequest& Out)
 	return true;
 }
 
+std::string FollowCode(const std::vector<Geo>& Pts)
+{
+	if (Pts.size() < 2) return "";
+	std::string Raw;
+	long long LastLat = 0, LastLon = 0;
+	const auto Put = [&Raw](long long V)
+	{
+		unsigned long long Z = V < 0 ? (static_cast<unsigned long long>(-(V + 1)) << 1) | 1ULL : static_cast<unsigned long long>(V) << 1;
+		do
+		{
+			unsigned char Byte = static_cast<unsigned char>(Z & 0x7F);
+			Z >>= 7;
+			if (Z != 0) Byte |= 0x80;
+			Raw += static_cast<char>(Byte);
+		} while (Z != 0);
+	};
+	for (const Geo& G : Pts)
+	{
+		const long long Lat = std::llround(G.Lat * 1e5), Lon = std::llround(G.Lon * 1e5);
+		Put(Lat - LastLat);
+		Put(Lon - LastLon);
+		LastLat = Lat;
+		LastLon = Lon;
+	}
+	return std::string(FollowPrefix) + Base64Url(Raw);
+}
+
+bool FromFollowCode(const std::string& Text, std::vector<Geo>& Out)
+{
+	Out.clear();
+	const size_t At = Text.find(FollowPrefix);
+	if (At == std::string::npos) return false;
+	size_t End = At + 4;
+	while (End < Text.size() && (std::isalnum(static_cast<unsigned char>(Text[End])) || Text[End] == '-' || Text[End] == '_')) ++End;
+	std::string Raw;
+	if (End == At + 4 || !FromBase64Url(Text.substr(At + 4, End - At - 4), Raw)) return false;
+	size_t K = 0;
+	const auto Get = [&Raw, &K](long long& V)
+	{
+		unsigned long long Z = 0;
+		int Shift = 0;
+		while (K < Raw.size() && Shift < 63)
+		{
+			const unsigned char Byte = static_cast<unsigned char>(Raw[K++]);
+			Z |= static_cast<unsigned long long>(Byte & 0x7F) << Shift;
+			Shift += 7;
+			if ((Byte & 0x80) == 0)
+			{
+				V = (Z & 1ULL) ? -static_cast<long long>(Z >> 1) - 1 : static_cast<long long>(Z >> 1);
+				return true;
+			}
+		}
+		return false;
+	};
+	long long Lat = 0, Lon = 0;
+	while (K < Raw.size())
+	{
+		long long DLat = 0, DLon = 0;
+		if (!Get(DLat) || !Get(DLon)) { Out.clear(); return false; }
+		Lat += DLat;
+		Lon += DLon;
+		const Geo G{double(Lat) / 1e5, double(Lon) / 1e5};
+		if (!GoodPlace(G.Lat, G.Lon) || std::fabs(G.Lat) > 80.0) { Out.clear(); return false; }
+		Out.push_back(G);
+	}
+	return Out.size() >= 2;
+}
+
+double FollowMatch(const std::vector<Geo>& A, const std::vector<Geo>& B, double Within)
+{
+	if (A.empty() || B.empty()) return A.empty() && B.empty() ? 1.0 : 0.0;
+	const Frame F(A.front().Lat, A.front().Lon);
+	const double Cell = std::fmax(Within, 1.0);
+	const auto Key = [Cell](double X, double Z) { return static_cast<long long>(std::floor(X / Cell)) * 4000037LL + static_cast<long long>(std::floor(Z / Cell)); };
+	const auto Share = [&](const std::vector<Geo>& Of, const std::vector<Geo>& In)
+	{
+		std::unordered_map<long long, std::vector<P2>> Grid;
+		for (const Geo& G : In)
+		{
+			const P2 P = F.FromGeo(G.Lat, G.Lon);
+			Grid[Key(P.X, P.Z)].push_back(P);
+		}
+		size_t Near = 0;
+		for (const Geo& G : Of)
+		{
+			const P2 P = F.FromGeo(G.Lat, G.Lon);
+			bool bHit = false;
+			for (int Dz = -1; Dz <= 1 && !bHit; ++Dz)
+				for (int Dx = -1; Dx <= 1 && !bHit; ++Dx)
+				{
+					const auto It = Grid.find(Key(P.X + Dx * Cell, P.Z + Dz * Cell));
+					if (It == Grid.end()) continue;
+					for (const P2& Q : It->second)
+						if (Q.DistanceTo(P) <= Within) { bHit = true; break; }
+				}
+			if (bHit) ++Near;
+		}
+		return double(Near) / double(Of.size());
+	};
+	return std::fmin(Share(A, B), Share(B, A));
+}
+
 std::vector<RoutePin> PlacesInLink(const std::string& Text)
 {
 	const std::string T = Decode(Text);

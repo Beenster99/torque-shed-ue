@@ -171,6 +171,28 @@ int main()
 		std::printf("      twistiness: straight %.0f, wiggly %.0f degrees a km\n", S, W);
 		Check(S < 1.0 && W > 200.0, "a road's twistiness is how much it turns a km");
 	}
+	// ------------------------------------------------------------------ [co-op route, Dec 3] the host's road for the guests
+	{
+		std::vector<Geo> Road;
+		for (int I = 0; I < 1500; ++I) Road.push_back({54.30387 + I * 0.0007 + 0.00003 * (I % 7), -2.19605 - I * 0.0011 + 0.00002 * (I % 5)});
+		const std::string Text = Route::FollowCode(Road);
+		std::vector<Geo> Back;
+		const bool Read = Route::FromFollowCode("x " + Text + " y", Back);
+		double Worst = 0.0;
+		for (size_t I = 0; Read && I < Back.size() && I < Road.size(); ++I) Worst = std::fmax(Worst, std::fmax(std::fabs(Back[I].Lat - Road[I].Lat), std::fabs(Back[I].Lon - Road[I].Lon)));
+		std::printf("      the host's road: %d junctions in %d characters, out by %.7f degrees at most\n", int(Road.size()), int(Text.size()), Worst);
+		Check(Read && Back.size() == Road.size() && Worst <= 0.000006 && Text.size() < Road.size() * 8, "the host's road goes to the guests in a few characters a junction, and is read back to the metre");
+		std::vector<Geo> Junk;
+		RouteRequest Journey;
+		Journey.Pins = {{54.3, -2.2, ""}, {54.31, -2.21, ""}};
+		Check(!Route::FromFollowCode("TF1.", Junk) && !Route::FromFollowCode("nothing", Junk) && !Route::FromFollowCode(Route::CodeOf(Journey), Junk),
+			"and nothing is read from text that holds none");
+		std::vector<Geo> Other = Road;
+		for (size_t I = 500; I < 800; ++I) Other[I].Lat += 0.01;   // (a fifth of it by other roads, a kilometre over)
+		const double Same = Route::FollowMatch(Road, Back), Apart = Route::FollowMatch(Road, Other);
+		std::printf("      the same road %.3f alike, one that went another way %.3f\n", Same, Apart);
+		Check(Same > 0.999 && Apart < 0.85, "a guest's road is held up against the host's: the same junctions, or another way");
+	}
 	// ------------------------------------------------------------------ the look of Britain (stage 5)
 	{
 		struct Where { double Lat, Lon; const char* Want; };

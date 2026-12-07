@@ -125,6 +125,7 @@ void ATorqueGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(ATorqueGameState, RideJourney);
 	DOREPLIFETIME(ATorqueGameState, RideJourneyBy);
 	DOREPLIFETIME(ATorqueGameState, RideJourneyById);
+	DOREPLIFETIME(ATorqueGameState, RideFollow);   // [co-op route]
 	DOREPLIFETIME(ATorqueGameState, SkyDriftLow);
 	DOREPLIFETIME(ATorqueGameState, SkyDriftMid);
 	DOREPLIFETIME(ATorqueGameState, SkyDriftHigh);

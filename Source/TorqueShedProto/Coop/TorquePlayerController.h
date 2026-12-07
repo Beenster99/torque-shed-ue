@@ -201,6 +201,16 @@ private:
 	void SyncRideJourney();
 	FString RidePlanningFor, RideReadySent;
 	double RideReadyAt = 0.0;
+	// [co-op route, Dec 3] The host: its road for the journey goes out (ATorqueGameState::RideFollow) once
+	// planned (FollowSentFor: the plan it was sent from). A guest: waits up to RideFollowWaitS from when it
+	// first saw the code (RideCodeSeen, at RideCodeSeenAt) for the host's road before saying it is ready.
+	void SendRideFollow();
+	const void* FollowSentFor = nullptr;
+	const void* FollowCheckedFor = nullptr;   // (a guest: the last plan held up against the host's road, and whether it kept to it)
+	bool bFollowCheckedOk = false;
+	FString RideCodeSeen;
+	double RideCodeSeenAt = 0.0;
+	static constexpr double RideFollowWaitS = 45.0;
 	// [co-op join] Seconds into this map on a joined machine, for JoinState's log lines.
 	TWeakObjectPtr<UWorld> JoinWorld;
 	double JoinClock = 0.0;

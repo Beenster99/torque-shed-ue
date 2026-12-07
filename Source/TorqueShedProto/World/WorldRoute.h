@@ -25,6 +25,11 @@ struct RouteRequest
 {
 	std::vector<RoutePin> Pins;
 	std::string Mode = "main";   // one of RouteStyles
+	// [co-op, beenster Dec 3: "we should not be taken on different routes"] The host's road as its game
+	// found it: the map's junctions it rides through, in order (Route::FollowCode). Planned with it, a
+	// friend's game takes the very same roads wherever its map has them, whatever its own cells hold.
+	// Not part of the journey's code (the Godot game reads those); empty for a journey planned alone.
+	std::vector<Geo> Follow;
 };
 
 namespace Route
@@ -53,6 +58,16 @@ static constexpr const char* CodePrefix = "TS1.";
 std::string CodeOf(const RouteRequest& R);
 // The journey in a code anywhere in Text; false when there is none.
 bool FromCode(const std::string& Text, RouteRequest& Out);
+
+// [co-op] The host's road (RouteRequest::Follow) as text for the guests: "TF1." and base64 (URL-safe) of
+// each point's lat and lon in 1e-5 degrees, the first whole and the rest as zigzag varint steps from the
+// one before (a few bytes a junction). FromFollowCode reads one back; false when Text holds none.
+static constexpr const char* FollowPrefix = "TF1.";
+std::string FollowCode(const std::vector<Geo>& Pts);
+bool FromFollowCode(const std::string& Text, std::vector<Geo>& Out);
+// How alike two such roads are, 0 to 1: the share of each one's points within Within metres of a point of
+// the other, the lesser of the two (1: the same junctions; a game that went another way scores less).
+double FollowMatch(const std::vector<Geo>& A, const std::vector<Geo>& B, double Within = 15.0);
 
 // Where a map link (Google, Apple, OpenStreetMap, or "lat, lon" typed) points: every place it names in
 // order (a Google directions link's stops, an OpenStreetMap route's ends) else its one place.

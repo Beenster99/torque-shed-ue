@@ -651,8 +651,34 @@ FString ATorquePlayerController::JoinState(FString* Problem) const
 	return State;
 }
 
+void ATorquePlayerController::SendRideFollow()
+{
+	ATorqueGameState* GS = GetWorld() ? GetWorld()->GetGameState<ATorqueGameState>() : nullptr;
+	const UTorqueWorldSubsystem* Real = GetGameInstance() ? GetGameInstance()->GetSubsystem<UTorqueWorldSubsystem>() : nullptr;
+	if (!GS || !Real || !IsLocalController() || GS->RideJourney.IsEmpty()) return;
+	FString Code;
+	if (!GS->RideJourney.Split(TEXT("\n"), &Code, nullptr)) Code = GS->RideJourney;
+	// (the host's own plan of this very code: the one it rides, else the one its planner made)
+	std::shared_ptr<TorqueWorld::RidePlan> Made;
+	for (const std::shared_ptr<TorqueWorld::RidePlan>& P : {Real->Ride(), Real->PreviewPlan()})
+		if (!Made && P && P->Ok && UTF8_TO_TCHAR(TorqueWorld::Route::CodeOf(P->Request).c_str()) == Code) Made = P;
+	if (!Made || (Made.get() == FollowSentFor && GS->RideFollow.StartsWith(Code + TEXT("\n")))) return;
+	FollowSentFor = Made.get();
+	const std::vector<TorqueWorld::Geo> Road = Made->FollowPoints();
+	const FString Text = Code + TEXT("\n") + UTF8_TO_TCHAR(TorqueWorld::Route::FollowCode(Road).c_str());
+	if (GS->RideFollow == Text) return;
+	GS->RideFollow = Text;
+	UE_LOG(LogTemp, Log, TEXT("Torque net: the host's road for the journey sent to the guests: %d junctions, %.1f km, %d characters"),
+		int32(Road.size()), Made->Length / 1000.0, Text.Len());
+}
+
 void ATorquePlayerController::SyncRideJourney()
 {
+	if (GetNetMode() == NM_ListenServer)
+	{
+		SendRideFollow();   // [co-op route] the host's road, for the guests to follow
+		return;
+	}
 	if (GetNetMode() != NM_Client) return;
 	const ATorqueGameState* GS = GetWorld() ? GetWorld()->GetGameState<ATorqueGameState>() : nullptr;
 	ATorquePlayerState* Mine = GetPlayerState<ATorquePlayerState>();
@@ -660,12 +686,57 @@ void ATorquePlayerController::SyncRideJourney()
 	if (!GS || !Mine || !Real || GS->RideJourney.IsEmpty()) return;
 	FString Code, Name;
 	if (!GS->RideJourney.Split(TEXT("\n"), &Code, &Name)) Code = GS->RideJourney;
+	const double Now = FPlatformTime::Seconds();
+	if (Code != RideCodeSeen)
+	{
+		RideCodeSeen = Code;
+		RideCodeSeenAt = Now;
+	}
+	// [co-op route, beenster Dec 3: "we should not be taken on different routes"] The host's road for this
+	// journey, once the host has planned it: this game plans along it.
+	std::vector<TorqueWorld::Geo> HostRoad;
+	{
+		FString FollowFor, FollowText;
+		if (GS->RideFollow.Split(TEXT("\n"), &FollowFor, &FollowText) && FollowFor == Code)
+			TorqueWorld::Route::FromFollowCode(TCHAR_TO_UTF8(*FollowText), HostRoad);
+	}
+	// (a plan of the code that went another way than the host's, made before the host's road came: planned
+	// again along it)
+	const auto OffHostRoad = [this, &HostRoad](const std::shared_ptr<TorqueWorld::RidePlan>& P)
+	{
+		if (!P || HostRoad.empty() || !P->Request.Follow.empty()) return false;
+		if (P.get() == FollowCheckedFor) return !bFollowCheckedOk;   // (held up once a plan)
+		FollowCheckedFor = P.get();
+		const double Alike = TorqueWorld::Route::FollowMatch(P->FollowPoints(), HostRoad);
+		bFollowCheckedOk = Alike >= 0.97;
+		if (bFollowCheckedOk) return false;
+		UE_LOG(LogTemp, Log, TEXT("Torque net: this game's road for the journey went another way than the host's (%.0f%% the same junctions): planned again along the host's"), Alike * 100.0);
+		return true;
+	};
+	const auto PlanAlongHost = [&]()
+	{
+		if (Real->IsPlanningRide()) return;
+		TorqueWorld::RouteRequest Want;
+		if (!TorqueWorld::Route::FromCode(TCHAR_TO_UTF8(*Code), Want)) return;
+		Want.Follow = HostRoad;
+		if (Real->StartJourney(Want, Name, false)) RidePlanningFor = Code + TEXT("#host");
+	};
 	if (Code == RideReadySent)
 	{
-		// (said again now and then until the host has it: a new level's player state starts without it)
-		if (Mine->RideReadyFor != Code && FPlatformTime::Seconds() - RideReadyAt > 2.0)
+		// (not once out riding it: the ride's level has its road)
+		const bool bRiding = GetWorld() && GetWorld()->GetMapName().Contains(TEXT("RideUK"));
+		if (!bRiding && OffHostRoad(Real->Ride()))
 		{
-			RideReadyAt = FPlatformTime::Seconds();
+			// (said ready before the host's road came, on another road: not ready until planned along it)
+			RideReadySent.Reset();
+			Mine->ServerSetRideReady(FString());
+			PlanAlongHost();
+			return;
+		}
+		// (said again now and then until the host has it: a new level's player state starts without it)
+		if (Mine->RideReadyFor != Code && Now - RideReadyAt > 2.0)
+		{
+			RideReadyAt = Now;
 			Mine->ServerSetRideReady(Code);
 		}
 		return;
@@ -674,19 +745,28 @@ void ATorquePlayerController::SyncRideJourney()
 	const std::shared_ptr<TorqueWorld::RidePlan> Made = Real->PreviewPlan();
 	if (Made && Made->Ok && UTF8_TO_TCHAR(TorqueWorld::Route::CodeOf(Made->Request).c_str()) == Code && !Real->IsPlanningRide())
 	{
+		// [co-op route] (not before the host's road is here, unless it is long in coming: an older host)
+		if (HostRoad.empty() && Now - RideCodeSeenAt < RideFollowWaitS) return;
+		if (OffHostRoad(Made))
+		{
+			PlanAlongHost();
+			return;
+		}
 		if (Real->AdoptPreview())
 		{
 			RideReadySent = Code;
-			RideReadyAt = FPlatformTime::Seconds();
+			RideReadyAt = Now;
 			Mine->ServerSetRideReady(Code);
 		}
 		return;
 	}
-	// Else planned here once (a failure isn't tried again until the journey changes).
-	if (Code == RidePlanningFor || Real->IsPlanningRide()) return;
+	// Else planned here once (a failure isn't tried again until the journey changes); along the host's
+	// road when it is here already.
+	if (Code == RidePlanningFor || Code + TEXT("#host") == RidePlanningFor || Real->IsPlanningRide()) return;
 	TorqueWorld::RouteRequest Want;
 	if (!TorqueWorld::Route::FromCode(TCHAR_TO_UTF8(*Code), Want)) return;
-	if (Real->StartJourney(Want, Name, false)) RidePlanningFor = Code;
+	Want.Follow = HostRoad;
+	if (Real->StartJourney(Want, Name, false)) RidePlanningFor = HostRoad.empty() ? Code : Code + TEXT("#host");
 }
 
 void ATorquePlayerController::OpenPause()

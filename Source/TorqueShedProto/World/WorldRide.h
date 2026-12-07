@@ -426,6 +426,13 @@ public:
 	static std::vector<RideStep> StripSpurs(const Region& G, const std::vector<RideStep>& Steps);
 	static std::vector<RideStep> RunOut(const Region& G, const std::vector<RideStep>& Steps, const std::vector<double>& EdgeCost);
 	std::vector<RideStep> MadeSteps;    // the way, run-out and all, on the area's roads
+	// [co-op, Dec 3] The way's junctions, in order (its steps' nodes), as places: what the host sends its
+	// guests (RouteRequest::Follow) so their games take the same roads.
+	std::vector<Geo> FollowPoints() const;
+	// With a Follow, each road of the map between two of its junctions next to each other costs this much
+	// of what it would, so the way found keeps to them where this game's map has them.
+	static constexpr double FollowBias = 0.02;
+	static void BiasToFollow(const Region& G, const std::vector<Geo>& Follow, std::vector<double>& Costs);
 	RouteRequest Request;               // the journey as asked for
 	std::vector<int> PinNodes;          // each pin's junction
 	double RunOutFrom = 0.0;            // how far along the map's roads the last pin is (the run-out is after it)

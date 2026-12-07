@@ -709,6 +709,27 @@ int main()
 		Ok = Ok && Roads.Row < 0 && Roads.RoadsCost > 0.0;
 		Check(Ok, "ferries: a ferry is the way to an island with no road over, boarded at the nearer side, and not where the roads are quicker");
 	}
+	// ------------------------------------------------------------------ [co-op route, Dec 3] a guest's game keeps to the host's road
+	{
+		// A square of roads: 0 to 2 the quick way by 1, the long way by 3. The host's road went by 3.
+		Json Rows;
+		const bool Parsed = Json::Parse(
+			"{\"classes\": [\"primary\"], \"surfaces\": [\"paved\"], \"names\": [\"\"],"
+			" \"nodes\": [[0, 0], [1000, 0], [1000, 1000], [-300, 1300]],"
+			" \"edges\": [{\"a\": 0, \"b\": 1}, {\"a\": 1, \"b\": 2}, {\"a\": 0, \"b\": 3}, {\"a\": 3, \"b\": 2}]}", Rows);
+		Region G;
+		bool Ok = Parsed && Region::FromRows(Rows, G);
+		G.FrameLat = 54.3;
+		G.FrameLon = -2.2;
+		const Frame F = G.FrameOf();
+		std::vector<double> Costs(G.Edges.size(), 1.0);
+		const std::vector<int> Own = Ok ? G.CheapestPath(0, 2, &Costs) : std::vector<int>();
+		const std::vector<Geo> Host = {F.ToGeo(0.0, 0.0), F.ToGeo(-300.0, 1300.0), F.ToGeo(1000.0, 1000.0)};
+		RidePlan::BiasToFollow(G, Host, Costs);
+		const std::vector<int> Kept = Ok ? G.CheapestPath(0, 2, &Costs) : std::vector<int>();
+		Ok = Ok && Own.size() == 2 && Own[0] == 0 && Kept.size() == 2 && Kept[0] == 2 && Kept[1] == 3;
+		Check(Ok, "co-op route: a guest's game, given the host's road, takes it rather than its own quicker way");
+	}
 	// ------------------------------------------------------------------ the grid and the map tiles' maths
 	{
 		const Json& G = *Ref.Get("geo");
@@ -1340,6 +1361,21 @@ int main()
 					}
 					std::printf("      by style: main %.1f km (%.0f deg/km), scenic %.1f km (%.0f), tracks %.1f km (%.0f), curvy %.1f km (%.0f)\n", Km[0], Twist[0], Km[1], Twist[1], Km[2], Twist[2], Km[3], Twist[3]);
 					Check(AllOk && Twist[3] >= Twist[0] * 0.95, "every style plans a ride between the same places, the curvy one no straighter than the quick way");
+					// [co-op route] The quick way planned again given the scenic one's road: the scenic road.
+					{
+						RouteRequest Scenic;
+						Scenic.Pins = {{GA.Lat, GA.Lon, ""}, {GB.Lat, GB.Lon, ""}};
+						Scenic.Mode = "scenic";
+						const std::shared_ptr<RidePlan> Host = RidePlan::Make(Cells, Net2, Scenic);
+						RouteRequest Guest;
+						Guest.Pins = Scenic.Pins;
+						Guest.Mode = "main";
+						Guest.Follow = Host->FollowPoints();
+						const std::shared_ptr<RidePlan> Followed = RidePlan::Make(Cells, Net2, Guest);
+						const double Alike = Route::FollowMatch(Followed->FollowPoints(), Host->FollowPoints()), Plain = Route::FollowMatch(Plan->FollowPoints(), Host->FollowPoints());
+						std::printf("      co-op route: given the host's road %.3f alike (planned alone %.3f), %d junctions\n", Alike, Plain, int(Guest.Follow.size()));
+						Check(Host->Ok && Followed->Ok && Alike > 0.99 && Near(Followed->Length, Host->Length, 1.0), "co-op route: a game given the host's road plans the very same road");
+					}
 					// What the planner shows of it before it is ridden.
 					const RideSummary Sum = Via->Summary();
 					const double Mph = Sum.Minutes > 0.0 ? Sum.Metres / 1609.344 / (Sum.Minutes / 60.0) : 0.0;
