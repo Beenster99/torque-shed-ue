@@ -259,6 +259,13 @@ def traffic_kit(L):
             path = DEST + "/" + name
             if src == path:
                 flat += 1
+                # [179] The import landed flat this time: an older nested copy (DEST/SM_X/StaticMeshes/SM_X, from an
+                # earlier build) is loaded first by World/TorqueTraffic and still has the importer's LOD materials, so
+                # it goes (the game then loads this flat one).
+                nested = DEST + "/" + name + "/StaticMeshes/" + name
+                if unreal.EditorAssetLibrary.does_asset_exist(nested):
+                    unreal.EditorAssetLibrary.delete_asset(nested)
+                    unreal.log("[Torque] traffic: removed the stale nested copy %s" % nested)
                 continue
             if unreal.EditorAssetLibrary.does_asset_exist(path):
                 unreal.EditorAssetLibrary.delete_asset(path)
