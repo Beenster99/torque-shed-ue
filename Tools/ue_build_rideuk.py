@@ -92,6 +92,7 @@ def road_material_scanned(L, tex, roles):
     of older and newer tarmac, darker and glossy when wet). The road mesh's vertex colour still says what
     each strip is (World/WorldRide's RoadPiece): only the tarmac's own dark grey takes the scan; the paint, verge, kerbs, bridge stone and tunnel portals keep their colours."""
     g = L.Graph(L.new_material("M_RideRoad", MAT_DIR))
+    L.instanced_usage(g.m)   # [179] the kits' instanced parts fall back to it
     road = g.layer(tex["asphalt"], roles["asphalt"]["tile_m"])
     flat = g.node(unreal.MaterialExpressionDesaturation, -600)
     g.link(road[0], flat)
@@ -592,6 +593,7 @@ def night_material(L):
     pale stud; as MPC_Weather's Night rises they glow, the cat's eyes only near by (they shine back the
     headlight, which reaches a couple of hundred metres: lit only in the beam, never glowing by themselves)."""
     g = L.Graph(L.new_material("M_RideNight", MAT_DIR))
+    L.instanced_usage(g.m)   # [179] drawn as instances (houses, kits): without it the game drew the default checkerboard
     vc = g.node(unreal.MaterialExpressionVertexColor)
     alpha = g.op(unreal.MaterialExpressionMultiply, vc, g.const(1.0), a_out="A")   # (the vertex colour's A output)
     rgb = vc                                                                        # (its unnamed output is RGB)
@@ -1112,6 +1114,7 @@ def roof_material(L):
     a shadow under each course's edge), 0.75 thatch (streaks down the slope), 1 sheet or felt
     (corrugations). UV0 is metres along the eaves and up the slope."""
     g = L.Graph(L.new_material("M_RideRoof"))
+    L.instanced_usage(g.m)   # [179] drawn as instances (houses, kits): without it the game drew the default checkerboard
     vc = g.node(unreal.MaterialExpressionVertexColor)
     k = g.op(unreal.MaterialExpressionMultiply, vc, const_b=1.0, a_out="A")
     sat = lambda e: g.op(unreal.MaterialExpressionSaturate, e)
@@ -1161,6 +1164,7 @@ def paint_material(L):
     M_RideRoad they took its verge mottle (a noise every 20 cm), so a shed's green doors read as marble. Here the
     vertex colour is the paint's as it is, a satin finish, sitting back far off as buildings do."""
     g = L.Graph(L.new_material("M_RidePaint"))
+    L.instanced_usage(g.m)   # [179] drawn as instances (houses, kits): without it the game drew the default checkerboard
     vc = g.node(unreal.MaterialExpressionVertexColor)
     col = g.op(unreal.MaterialExpressionMultiply, vc, g.const(1.0))
     col = L.far_dull(g, col)
@@ -1173,6 +1177,7 @@ def brick_material(L):
     brick a little lighter or darker, pale mortar, dirt and green-brown splash at the foot from the
     vertex alpha as M_RideRender has. UV0 is metres along the wall and down it."""
     g = L.Graph(L.new_material("M_RideBrick"))
+    L.instanced_usage(g.m)   # [179] drawn as instances (houses, kits): without it the game drew the default checkerboard
     vc = g.node(unreal.MaterialExpressionVertexColor)
     col = g.op(unreal.MaterialExpressionMultiply, vc, g.const(1.0))
     fu, fv, var = _coursed(g, L, 0.225, 0.075)

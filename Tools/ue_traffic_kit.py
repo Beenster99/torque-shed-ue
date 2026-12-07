@@ -141,7 +141,10 @@ def body_material(L, tex, rows, row0):
     data = [g.node(E.MaterialExpressionPerInstanceCustomData, data_index=i, const_default_value=(-1.0 if i == 6 else 0.0))
             for i in range(DATA_FLOATS)]
     O = E.CustomMaterialOutputType
-    common = [("VC", vc), ("UV1", uv1), ("T", t)] + [("D%d" % i, data[i]) for i in range(DATA_FLOATS)]
+    # [179] The vertex colour as a float4 (its plain output is RGB only, and the code reads VC.a: M_RideTraffic failed to
+    # compile on SM5/SM6 in 178 and every vehicle drew in the default checkerboard).
+    vc4 = g.op(E.MaterialExpressionAppendVector, vc, vc, a_out="RGB", b_out="A")
+    common = [("VC", vc4), ("UV1", uv1), ("T", t)] + [("D%d" % i, data[i]) for i in range(DATA_FLOATS)]
     atlas = _custom(L, g, ATLAS_UV.replace("ROWS", "%.1f" % rows).replace("ROW0", "%.1f" % row0), O.CMOT_FLOAT2, common)
     if tex is not None:
         s = g.node(E.MaterialExpressionTextureSample, -900, texture=tex, sampler_type=E.MaterialSamplerType.SAMPLERTYPE_COLOR)
@@ -242,6 +245,9 @@ def traffic_kit(L):
                     sme.set_lod_screen_sizes(mesh, screens)
                 except Exception as e:
                     unreal.log_warning("[Torque] traffic: hand-made LODs of %s not set (%s)" % (name, e))
+            # [179] set_lod_from_static_mesh adds the LOD meshes' own (importer) material slots: point every slot,
+            # LOD1/LOD2's too, at M_RideTraffic / M_RideTrafficGlass (178: far LODs and bus wheels drew grey checks).
+            _set_slots(mesh, body, glass)
             unreal.EditorAssetLibrary.save_loaded_asset(mesh)
         # [round 177] The glTF importer nests each mesh (DEST/SM_X/StaticMeshes/SM_X); World/TorqueTraffic loads
         # DEST/SM_X.SM_X, so each whole model (its LODs set) is copied up to that flat path.
