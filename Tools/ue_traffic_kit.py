@@ -143,7 +143,7 @@ def body_material(L, tex, rows, row0):
     O = E.CustomMaterialOutputType
     # [179] The vertex colour as a float4 (its plain output is RGB only, and the code reads VC.a: M_RideTraffic failed to
     # compile on SM5/SM6 in 178 and every vehicle drew in the default checkerboard).
-    vc4 = g.op(E.MaterialExpressionAppendVector, vc, vc, a_out="RGB", b_out="A")
+    vc4 = g.op(E.MaterialExpressionAppendVector, vc, vc, a_out="", b_out="A")   # (its unnamed output is RGB)
     common = [("VC", vc4), ("UV1", uv1), ("T", t)] + [("D%d" % i, data[i]) for i in range(DATA_FLOATS)]
     atlas = _custom(L, g, ATLAS_UV.replace("ROWS", "%.1f" % rows).replace("ROW0", "%.1f" % row0), O.CMOT_FLOAT2, common)
     if tex is not None:
