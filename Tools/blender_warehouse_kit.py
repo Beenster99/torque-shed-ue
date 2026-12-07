@@ -68,6 +68,7 @@ CONCRETE_WHITE = (0.62, 0.62, 0.6)
 ROOF_GREY = (0.33, 0.345, 0.355)
 ROOFLIGHT = (0.5, 0.52, 0.5)
 GLASS = (0.02, 0.03, 0.04)
+GLASS_OUT = 0.12   # [build 179] how far every pane's face stands clear of the face behind it (m)
 FRAME_GREY = (0.08, 0.085, 0.09)
 SHUTTER = (0.55, 0.56, 0.56)
 DOOR_GREY = (0.3, 0.31, 0.32)
@@ -295,7 +296,7 @@ def dock_door(U, w, s, spec):
         dock_face(U, w, a - 0.2, b + 0.2, spec)
     w.box(U, "dockdoor", a, b, floor, floor + height, 0.0, 0.05, "panel_door", (0.62, 0.63, 0.63), 2)
     for k in range(2):
-        w.box(U, "vision", s - 0.35 + k * 0.5, s - 0.15 + k * 0.5, floor + 1.4, floor + 1.7, 0.05, 0.06, "glass", GLASS, 0)
+        w.box(U, "vision", s - 0.35 + k * 0.5, s - 0.15 + k * 0.5, floor + 1.4, floor + 1.7, 0.05, 0.1, "glass", GLASS, 0)
     # (the shelter: a grey frame and black curtains standing out from the wall)
     sh = 0.85
     col = spec.get("shelter", (0.35, 0.36, 0.37))
@@ -346,29 +347,33 @@ def louvre(U, w, s, z, width=1.6, h=1.0):
 
 
 def ribbon(U, w, a, b, z0, z1, mull=1.25, lod_glass=2):
-    w.box(U, "glass", a, b, z0, z1, -0.02, 0.03, "glass", GLASS, lod_glass)
+    # ([build 179] beenster at Spean Bridge: the glass 3 cm proud of the sheeting z-fought with it from a
+    # distance. Glass now stands GLASS_OUT clear of the wall face, its frame round it.)
+    w.box(U, "glass", a, b, z0, z1, GLASS_OUT - 0.04, GLASS_OUT, "glass", GLASS, lod_glass)
     t = 0.07
     for z in (z0, z1 - t):
-        w.box(U, "transom", a, b, z, z + t, 0.0, 0.07, "frame", FRAME_GREY, 0)
+        w.box(U, "transom", a, b, z, z + t, 0.0, GLASS_OUT + 0.04, "frame", FRAME_GREY, 0)
     n = max(1, round((b - a) / mull))
     for k in range(n + 1):
         x = a + (b - a) * k / n
-        w.box(U, "mullion", x - t / 2, x + t / 2, z0, z1, 0.0, 0.07, "frame", FRAME_GREY, 0)
-    w.box(U, "sill", a - 0.05, b + 0.05, z0 - 0.06, z0, 0.0, 0.1, "metal", ALUMINIUM, 0)
+        w.box(U, "mullion", x - t / 2, x + t / 2, z0, z1, 0.0, GLASS_OUT + 0.04, "frame", FRAME_GREY, 0)
+    w.box(U, "sill", a - 0.05, b + 0.05, z0 - 0.06, z0, 0.0, GLASS_OUT + 0.07, "metal", ALUMINIUM, 0)
 
 
 def curtain(U, w, a, b, z0, z1, out0, out1, grid=(1.5, 1.4)):
     """A glazed curtain wall from a..b, z0..z1, standing out0..out1 from the wall face."""
-    w.box(U, "cwglass", a, b, z0, z1, out1 - 0.06, out1 - 0.02, "glass", GLASS, 2)
+    # ([build 179] the glass GLASS_OUT clear of whatever face it stands on, not 1-4 cm: z-fighting far off)
+    g1 = out1 + GLASS_OUT
+    w.box(U, "cwglass", a, b, z0, z1, g1 - 0.04, g1, "glass", GLASS, 2)
     t = 0.09
     n = max(1, round((b - a) / grid[0]))
     for k in range(n + 1):
         x = a + (b - a) * k / n
-        w.box(U, "cwmull", x - t / 2, x + t / 2, z0, z1, out1 - 0.06, out1 + 0.05, "frame", FRAME_GREY, 0)
+        w.box(U, "cwmull", x - t / 2, x + t / 2, z0, z1, out0, g1 + 0.05, "frame", FRAME_GREY, 0)
     m = max(1, round((z1 - z0) / grid[1]))
     for k in range(m + 1):
         z = z0 + (z1 - z0) * k / m
-        w.box(U, "cwtran", a, b, z - t / 2, z + t / 2, out1 - 0.06, out1 + 0.05, "frame", FRAME_GREY, 0)
+        w.box(U, "cwtran", a, b, z - t / 2, z + t / 2, out0, g1 + 0.05, "frame", FRAME_GREY, 0)
 
 
 def entrance(U, w, a, b, spec):
@@ -382,7 +387,7 @@ def entrance(U, w, a, b, spec):
     w.box(U, "ent_band", a, b, top - 1.5, top, proj, proj + 0.04, "clad", trim, 1)
     sign(U, w, "ent_sign", (a + b) / 2 - 2.0, (a + b) / 2 + 2.0, top - 1.25, top - 0.25, proj + 0.04, proj + 0.08, "firm")
     s = (a + b) / 2
-    w.box(U, "ent_door", s - 1.0, s + 1.0, 0.0, 2.4, proj, proj + 0.02, "glass", (0.04, 0.05, 0.06), 0)
+    w.box(U, "ent_door", s - 1.0, s + 1.0, 0.0, 2.4, proj + GLASS_OUT + 0.02, proj + GLASS_OUT + 0.05, "glass", (0.04, 0.05, 0.06), 0)
     w.box(U, "ent_canopy", s - 2.0, s + 2.0, 2.9, 3.1, proj, proj + 2.0, "metal", ALUMINIUM, 1)
     # (the block's own sides: side walls in the trim colour, glazed down the side next to the door)
     side = Wall(tuple(w.at(b, proj, 0)), tuple(-w.n), proj, top)
@@ -396,7 +401,7 @@ def trade_counter(U, w, a, b, spec, first, last):
     roller_door(U, w, a + 0.6 + rd / 2, rd, min(4.5, H - 1.6), 0.0)
     ca, cb = a + rd + 1.4, b - 0.6
     curtain(U, w, ca, cb, 0.0, min(3.6, H - 2.2), 0.0, 0.08, (1.2, 1.2))
-    w.box(U, "counterdoor", cb - 1.6, cb - 0.4, 0.0, 2.3, 0.08, 0.1, "frame", FRAME_GREY, 0)
+    w.box(U, "counterdoor", cb - 1.6, cb - 0.4, 0.0, 2.3, 0.08 + GLASS_OUT + 0.02, 0.08 + GLASS_OUT + 0.06, "frame", FRAME_GREY, 0)
     sign(U, w, "signboard", ca - 0.2, cb + 0.2, min(3.9, H - 1.9), min(4.9, H - 0.9), 0.0, 0.06, "trade")
     if not last:
         w.box(U, "party", b - 0.12, b + 0.12, FOOT, H, 0.0, 0.1, "metal", spec.get("trim", MERLIN), 1)
@@ -432,7 +437,7 @@ def lobby(U, w, a, b, spec):
     sign(U, w, "lob_sign", a + 0.6, b - 0.6, top - 2.6, top - 0.5, proj + 0.04, proj + 0.1, "store")
     s = (a + b) / 2
     for k in (-1, 1):   # (two pairs of sliding doors)
-        w.box(U, "lob_door", s + k * 1.6 - 1.0, s + k * 1.6 + 1.0, 0.0, 2.5, proj, proj + 0.02, "glass", (0.04, 0.05, 0.06), 0)
+        w.box(U, "lob_door", s + k * 1.6 - 1.0, s + k * 1.6 + 1.0, 0.0, 2.5, proj + GLASS_OUT + 0.02, proj + GLASS_OUT + 0.05, "glass", (0.04, 0.05, 0.06), 0)
     w.box(U, "lob_canopy", a - 1.0, b + 1.0, 5.2, 5.5, 0.0, proj + 3.5, "metal", trim, 1)
     for x in (a - 0.6, b + 0.4):
         w.box(U, "lob_col", x, x + 0.25, 0.0, 5.2, proj + 3.1, proj + 3.35, "metal", ALUMINIUM, 0)
@@ -453,7 +458,7 @@ def unit_front(U, w, a, b, spec, last):
     w.box(U, "fascia", a + 0.6, b - (0.6 if last else 0.0), 4.5, 6.3, 0.0, 0.35, "clad", spec.get("trim", MERLIN), 1)
     s = (a + b) / 2
     sign(U, w, "unitsign", s - (b - a) * 0.36, s + (b - a) * 0.36, 4.75, 6.05, 0.35, 0.4, "shop")
-    w.box(U, "unitdoor", s - 1.0, s + 1.0, 0.0, 2.4, 0.08, 0.1, "frame", FRAME_GREY, 0)
+    w.box(U, "unitdoor", s - 1.0, s + 1.0, 0.0, 2.4, 0.08 + GLASS_OUT + 0.02, 0.08 + GLASS_OUT + 0.06, "frame", FRAME_GREY, 0)
 
 
 def office_bay(U, w, a, b, spec, tall=False):
@@ -494,7 +499,7 @@ def cladding(U, w, a, b, z0, z1, spec, lod=2):
         w.box(U, "clad", a, b, z0, z1, -0.15, 0.0, surf, spec.get("clad_rgb", GOOSEWING), lod)
         top = spec.get("top_band")
         if top and z1 - z0 > 3.0:
-            w.box(U, "topband", a, b, z1 - top[0], z1, 0.0, 0.015, surf, top[1], lod)
+            w.box(U, "topband", a, b, z1 - top[0], z1, 0.0, 0.05, surf, top[1], lod)
         return
     edges = spec.get("band_edges")
     n = len(bands)
@@ -632,7 +637,7 @@ def annex(U, spec):
             s = w.length * (i + 0.5) / n
             if k == 0 and i == n // 2:
                 personnel_door(U, w, s, spec, colour=FRAME_GREY)
-                w.box(U, "an_glassdoor", s - 0.6, s + 0.6, 0.0, 2.3, 0.0, 0.04, "glass", GLASS, 1)
+                w.box(U, "an_glassdoor", s - 0.6, s + 0.6, 0.0, 2.3, 0.0, GLASS_OUT, "glass", GLASS, 1)
             else:
                 ribbon(U, w, s - 0.8, s + 0.8, 0.9, 2.3, 0.8, 1)
             ribbon(U, w, s - 0.8, s + 0.8, 4.4, 5.8, 0.8, 1)
