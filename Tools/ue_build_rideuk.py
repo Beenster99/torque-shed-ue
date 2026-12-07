@@ -2275,6 +2275,74 @@ def ride_car_paint(L, i, c, metallic, roughness):
     return mi
 
 
+_RIDE_CAR_LAMP = {"made": False}
+
+# [179] A Fab car's lamps lit as the traffic says (custom data, ATorqueTraffic::Draw): which part of the lamp slot is
+# which by where it is on the car, its front +X (car_swaps.json: every model's front is +X), Unreal's +Y its right.
+CAR_LAMP_EMISSIVE = r"""
+float3 h = max(Half, float3(1.0, 1.0, 1.0));
+float fx = (LP.x - Mid.x) / h.x;
+float fy = (LP.y - Mid.y) / h.y;
+float blink = step(0.5, frac(T * 1.5));
+float ind = (fy < 0.0 ? saturate(D10 + D14) : saturate(D11 + D14)) * blink;
+float3 white = float3(1.0, 0.96, 0.9);
+float3 red = float3(1.0, 0.03, 0.01);
+float3 amber = float3(1.0, 0.38, 0.02);
+float3 e = fx > 0.0 ? white * (D7 > 0.75 ? 90.0 : (D7 > 0.01 ? 40.0 : 2.5 * D18))
+                    : red * (D8 * 6.0 + D9 * 28.0);
+if (abs(fy) > 0.55 && ind > 0.0) e = amber * 30.0;
+return e;
+"""
+CAR_LAMP_BASE = r"""
+float fx = (LP.x - Mid.x) / max(Half.x, 1.0);
+return fx > 0.0 ? float3(0.75, 0.75, 0.73) : float3(0.32, 0.015, 0.01);
+"""
+LAMP_WORDS = ("light", "lamp", "brake", "indicator", "blinker", "signal")
+
+
+def ride_car_lamp(L, n, copy):
+    """[179] MI_RideCarLamp_<n>: the lamps of parked car copy n on M_RideCarLamp. beenster on 177's co-op ride: "The AI
+    cars should have rear and front lights which emit from the lamps ... they should have brake and indicator lights
+    too". The traffic's cars are these copies (ATorqueRideWorld::PropModel), drawn with custom data 7 headlamps (0.5
+    dipped, 1 main), 8 side and tail lamps, 9 brakes, 10 / 11 left / right indicators, 14 hazards, 18 = a traffic car
+    (its daytime running lamps glow); the car parks' copies have none, so their lamps stay dark. Which lamp a texel is
+    by where it sits in the car's box (Mid, Half: the copy's own bounds, cm): the front half white, the back half red,
+    the outer corners amber when an indicator blinks."""
+    import ue_traffic_kit as TK
+    if not _RIDE_CAR_LAMP["made"] or not unreal.EditorAssetLibrary.does_asset_exist(MAT_DIR + "/M_RideCarLamp"):
+        g = L.Graph(L.new_material("M_RideCarLamp", MAT_DIR))
+        L.instanced_usage(g.m)
+        lp = g.node(unreal.MaterialExpressionLocalPosition)
+        t = g.node(unreal.MaterialExpressionTime)
+        mid = g.node(unreal.MaterialExpressionVectorParameter, -900, parameter_name="Mid", default_value=unreal.LinearColor(0, 0, 0, 0))
+        half = g.node(unreal.MaterialExpressionVectorParameter, -900, parameter_name="Half", default_value=unreal.LinearColor(220, 90, 70, 0))
+        data = {i: g.node(unreal.MaterialExpressionPerInstanceCustomData, data_index=i, const_default_value=0.0) for i in (7, 8, 9, 10, 11, 14, 18)}
+        O = unreal.CustomMaterialOutputType
+        ins = [("LP", lp), ("T", t), ("Mid", mid), ("Half", half)] + [("D%d" % i, data[i]) for i in sorted(data)]
+        emis = TK._custom(L, g, CAR_LAMP_EMISSIVE, O.CMOT_FLOAT3, ins)
+        base = TK._custom(L, g, CAR_LAMP_BASE, O.CMOT_FLOAT3, [("LP", lp), ("Mid", mid), ("Half", half)])
+        L.mel.connect_material_property(base, "", unreal.MaterialProperty.MP_BASE_COLOR)
+        L.mel.connect_material_property(emis, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        L.mel.connect_material_property(g.const(0.08), "", unreal.MaterialProperty.MP_ROUGHNESS)
+        L.mel.connect_material_property(g.const(0.7), "", unreal.MaterialProperty.MP_SPECULAR)
+        L.mel.recompile_material(g.m)
+        unreal.EditorAssetLibrary.save_loaded_asset(g.m)
+        _RIDE_CAR_LAMP["made"] = True
+    master = unreal.load_asset(MAT_DIR + "/M_RideCarLamp")
+    name = "MI_RideCarLamp_%d" % n
+    path = MAT_DIR + "/" + name
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        unreal.EditorAssetLibrary.delete_asset(path)
+    mi = L.asset_tools.create_asset(name, MAT_DIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    L.mel.set_material_instance_parent(mi, master)
+    b = copy.get_bounds()
+    o, e = b.origin, b.box_extent
+    L.mel.set_material_instance_vector_parameter_value(mi, "Mid", unreal.LinearColor(o.x, o.y, o.z, 0.0))
+    L.mel.set_material_instance_vector_parameter_value(mi, "Half", unreal.LinearColor(e.x, e.y, e.z, 0.0))
+    unreal.EditorAssetLibrary.save_loaded_asset(mi)
+    return mi
+
+
 def parked_cars(L, kind, row, add):
     """[car parks] The car parks' parked cars (World/WorldRideCarParks.cpp, PropParkedCar): the Fab cars Thwaite's
     parked cars use (Data/Buttertubs/car_swaps.json; the packs live in /Content, never committed), each copied to
@@ -2324,6 +2392,26 @@ def parked_cars(L, kind, row, add):
             if slot in listed or str(si) in listed or "paint" in names.lower():
                 copy.set_material(si, paint)
                 painted.append(si)
+        # [179] its lamp slots lit by the traffic (car_swaps.json "lamp_slots", else any named for a light)
+        lamp_listed = set(md.get("lamp_slots", []))
+        lamps = []
+        lamp_mi = None
+        for si, sm in enumerate(copy.get_editor_property("static_materials")):
+            if si in painted:
+                continue
+            slot = str(sm.get_editor_property("material_slot_name"))
+            mat = sm.get_editor_property("material_interface")
+            names = " ".join([slot, mat.get_name() if mat else ""]).lower()
+            if slot in lamp_listed or str(si) in lamp_listed or (not lamp_listed and any(w in names for w in LAMP_WORDS) and "highlight" not in names):
+                if lamp_mi is None:
+                    lamp_mi = ride_car_lamp(L, n, copy)
+                copy.set_material(si, lamp_mi)
+                lamps.append(slot)
+        if lamps:
+            unreal.log("[Torque] parked cars: %s lamps lit by traffic in slots %s" % (mesh.get_name(), ", ".join(lamps)))
+        else:
+            unreal.log_warning("[Torque] parked cars: %s has no lamp slot (its slots: %s); name them in car_swaps.json lamp_slots" % (
+                mesh.get_name(), ", ".join(str(sm.get_editor_property("material_slot_name")) for sm in copy.get_editor_property("static_materials"))))
         # [build 157 feedback] (beenster: the parked cars came out all grey, untextured) The Fab cars' materials
         # were made for Thwaite's placed actors; drawn instanced (an ISM, as every prop is) a material without
         # these usage flags draws as the default grey in a packaged game: flagged here, each base material once.

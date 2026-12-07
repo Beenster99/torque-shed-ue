@@ -34,6 +34,7 @@ class ATorqueBikePawn;
 class ATorqueRideWorld;
 class UInstancedStaticMeshComponent;
 class USpotLightComponent;
+class UPointLightComponent;
 class UStaticMesh;
 namespace TorqueSim { struct ContactCapsule; }
 namespace TorqueWorld { class RidePlan; }
@@ -77,8 +78,11 @@ public:
 
 	static constexpr double DrawM = 1000.0;      // vehicles drawn within this of the camera (they despawn at 950 m)
 	static constexpr double ShadowM = 150.0;     // and cast shadows within this
-	static constexpr double BeamM = 120.0;       // real headlight beams on the nearest few within this, after dark
-	static constexpr int32 Beams = 3;
+	static constexpr double BeamM = 150.0;       // real headlight beams on the nearest few within this, after dark
+	static constexpr int32 Beams = 6;            // [179] (beenster, 177 co-op ride: lamps that "cast a headlight spread
+	                                             // (like ours do)"; 3 lit only the nearest cars)
+	static constexpr double GlowM = 60.0;        // [179] red light off the tail and brake lamps on the road behind
+	static constexpr int32 Glows = 4;            // the nearest few
 	static constexpr double SendEvery = 0.2;     // the host's snapshots, s
 	static constexpr double BudgetMs = 15.5;     // the frame governor's budget (a 60 fps floor with some room)
 	static constexpr int32 FeedersMost = 8;      // [stage 4] side roads' rails kept round the riders
@@ -114,6 +118,7 @@ private:
 	UPROPERTY(Transient) TMap<int32, TObjectPtr<UInstancedStaticMeshComponent>> Parts;   // (mesh index x 2 + 1 when shadowed)
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMesh>> Meshes;
 	UPROPERTY(Transient) TArray<TObjectPtr<USpotLightComponent>> BeamLights;
+	UPROPERTY(Transient) TArray<TObjectPtr<UPointLightComponent>> GlowLights;   // [179] tail and brake lamps' red
 	struct FSize { double HalfLong = 2.2, HalfWide = 0.9, Height = 1.5; };
 	std::unordered_map<uint32_t, FSize> Sizes;   // by vehicle id: its model's size as drawn (for the capsules)
 	int32 MeshIndex(UStaticMesh* M);

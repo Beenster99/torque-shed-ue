@@ -11,6 +11,7 @@
 
 #include "Camera/PlayerCameraManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Coop/TorqueGameState.h"
 #include "Coop/TorqueSettings.h"
@@ -445,6 +446,8 @@ void ATorqueTraffic::HideAll()
 		if (P.Value && P.Value->GetInstanceCount() > 0) P.Value->ClearInstances();
 	for (USpotLightComponent* L : BeamLights)
 		if (L) L->SetVisibility(false);
+	for (UPointLightComponent* L : GlowLights)
+		if (L) L->SetVisibility(false);
 	Shown.clear();
 }
 
@@ -530,6 +533,14 @@ void ATorqueTraffic::Draw(float Dt)
 	TMap<int32, TArray<float>> WantData;   // (15 per instance: M_RideTraffic's per-instance data, traffic.json custom_data)
 	struct FBeam { double Dist; FVector At; FVector Fwd; };
 	TArray<FBeam> Lit;
+	// [179] (the red off the back: its tail lamps after dark, its brake lamps any time; brighter braking)
+	struct FGlow { double Dist; FVector At; float Strength; };
+	TArray<FGlow> Reds;
+	auto AddGlow = [this, &Reds](double Dist, const FVector& Back, bool bBraking)
+	{
+		if (Dist > GlowM || !(bNight || bBraking)) return;
+		Reds.Add({Dist, Back, (bNight ? 1.0f : 0.0f) + (bBraking ? 3.0f : 0.0f)});
+	};
 	static constexpr int32 Floats = 19;   // ([178] 15-18: a Fab car's own paint, M_RideCarPaint)
 	auto Put = [&Want, &WantData](int32 Key, const FTransform& At, const float* Data)
 	{
@@ -619,6 +630,12 @@ void ATorqueTraffic::Draw(float Dt)
 				const double Nose = Looks->Parts[size_t(Pose.Parts[0].Part)].MaxX;
 				Lit.Add({Dist, PartAt[0].GetLocation() + Front * (Nose * 100.0 + 10.0) + FVector(0.0, 0.0, 90.0), Front});
 			}
+			if (PartAt.Num() > 0 && !Pose.Parts.empty())
+			{
+				const FTransform& Last = PartAt.Last();
+				const double Tail = Looks->Parts[size_t(Pose.Parts.back().Part)].MinX;
+				AddGlow(Dist, Last.GetLocation() + Last.GetRotation().GetForwardVector() * (Tail * 100.0 - 30.0) + FVector(0.0, 0.0, 90.0), V.Braking);
+			}
 			continue;
 		}
 		// A car: the Fab cars the car parks use, each in its own paint ([178] M_RideCarPaint reads 15-18).
@@ -651,6 +668,7 @@ void ATorqueTraffic::Draw(float Dt)
 		Sizes[V.Id] = Sz;
 		Put(MeshIndex(Mesh) * 2 + (bShadow ? 1 : 0), At, Data);
 		if (bNight && Dist < BeamM) Lit.Add({Dist, Spot + Front * (Sz.HalfLong * 100.0 + 10.0) + FVector(0.0, 0.0, 70.0), Front});
+		AddGlow(Dist, Spot - Front * (Sz.HalfLong * 100.0 + 30.0) + FVector(0.0, 0.0, 80.0), V.Braking);
 	}
 	for (auto& W : Want)
 	{
@@ -716,6 +734,33 @@ void ATorqueTraffic::Draw(float Dt)
 		if (Lit.IsValidIndex(I))
 		{
 			L->SetWorldLocationAndRotation(Lit[I].At, (Lit[I].Fwd - FVector(0.0, 0.0, 0.06)).Rotation());
+			L->SetVisibility(true);
+		}
+		else
+			L->SetVisibility(false);
+	}
+	// [179] The red off the nearest few's tail and brake lamps (no shadows, small reach: cheap).
+	Reds.Sort([](const FGlow& A, const FGlow& B) { return A.Dist < B.Dist; });
+	for (int32 I = 0; I < Glows; ++I)
+	{
+		if (!GlowLights.IsValidIndex(I))
+		{
+			UPointLightComponent* L = NewObject<UPointLightComponent>(this, *FString::Printf(TEXT("TrafficGlow_%d"), I));
+			L->SetupAttachment(GetRootComponent());
+			L->SetUsingAbsoluteLocation(true);
+			L->SetIntensityUnits(ELightUnits::Candelas);
+			L->SetAttenuationRadius(500.0f);
+			L->SetCastShadows(false);
+			L->SetLightColor(FLinearColor(1.0f, 0.05f, 0.02f));
+			L->RegisterComponent();
+			GlowLights.Add(L);
+		}
+		UPointLightComponent* L = GlowLights[I].Get();
+		if (!L) continue;
+		if (Reds.IsValidIndex(I))
+		{
+			L->SetWorldLocation(Reds[I].At);
+			L->SetIntensity(6.0f * Reds[I].Strength);
 			L->SetVisibility(true);
 		}
 		else

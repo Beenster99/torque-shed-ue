@@ -65,6 +65,9 @@ struct Road
 	double BendAhead = 1e9;       // m to it
 	bool bOneWay = false;
 	bool bTown = false;
+	double HomeMax = 1e9;         // [179] the most it rides out from its lane's centre when not overtaking or filtering
+	                              // (its outside edge kept 0.3 m short of the centre line: beenster, 177 co-op ride,
+	                              // "riders coming in the opposite direction need to stay in lane unless overtaking")
 };
 
 // One AI biker's settings, fixed when it is made.
@@ -154,5 +157,18 @@ void KeepClearOf(Rider& R, uint64_t& Rng, double Limit, double PlayerPace);
 void Install(Stream& S);
 inline Gesture AuxGesture(uint8_t Aux) { return Gesture(Aux & 3u); }
 inline int AuxCount(uint8_t Aux) { return int(Aux >> 2); }
+
+// [179] (beenster, 177 co-op ride: "Bikers need to have rev sounds matching their speeds and appropriate sounds for
+// their bike type") The engine an AI bike model has: our own recordings, Data/Audio/Traffic traffic_biker_<n>.
+enum class Engine : int { Twin360 = 0, Triple = 1, Inline4 = 2, VTwin = 3, Single = 4, Parallel = 5, Boxer = 6, Count = 7 };
+// From its json entry (Data/RideUK/Traffic/ai_bikers.json, the bought ones'): "engine" if it names one (twin360,
+// triple, inline4, vtwin, single, parallel, boxer), else by its family (Naked, Sport, Adventure, Cruiser, Cafe,
+// Classic, MX), else by how its rider sits (lean_deg: tucked in a sports bike's, upright, laid back on a cruiser).
+// Model: its number, to tell two of a family apart.
+Engine EngineFor(const char* Named, const char* Family, double LeanDeg, int Model);
+// How it revs: the road speed (m/s) at the top of each gear and the loop's pitch at idle, at the bottom and the top of
+// a gear (the recordings are made at about the middle). A sports four screams, a cruiser twin lopes.
+struct Revs { double Gears[6]; double Idle, Low, High; };
+const Revs& RevsOf(Engine E);
 }
 }

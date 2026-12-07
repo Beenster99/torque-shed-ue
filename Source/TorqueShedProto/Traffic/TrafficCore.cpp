@@ -1389,6 +1389,7 @@ bool Stream::Look(uint32_t Id, BrainIn& In) const
 	In.Limit = DriveLimit(At);
 	In.RoadHalf = At.Half;
 	In.LaneHalf = At.OneWay != 0 ? At.Half * 0.5 : At.Half * 0.5;
+	In.LaneCentre = std::fabs(LaneOffset(*R, Me->S, Me->Dir, Me->Kind));
 	In.Grade = At.Grade * Me->Dir;
 	In.Junction = At.Junction;
 	In.BendSpeed = Me->Bend;

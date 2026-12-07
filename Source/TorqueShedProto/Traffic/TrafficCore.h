@@ -224,6 +224,7 @@ struct BrainIn
 	double Limit = 26.8;        // m/s here
 	double LaneHalf = 1.4;      // half its lane's width
 	double RoadHalf = 2.5;      // half the carriageway's
+	double LaneCentre = 1.4;    // [179] how far its lane's line is from the road's middle
 	double BendSpeed = 1e9;     // the most it can take the bends ahead at (as the cars work it out)
 	double SightClear = 0.0;    // how far ahead the road is straight enough to see along (m)
 	double Grade = 0.0;         // rise per metre the way it is going
