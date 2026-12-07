@@ -197,6 +197,15 @@ void ATorqueAIBikers::Load()
 				M.HeadPitchDeg = B->GetNumberField(TEXT("head_pitch_deg"));
 				bool bIsV3 = false;
 				M.bV3 = B->TryGetBoolField(TEXT("v3"), bIsV3) && bIsV3;
+				{
+					// [179] its engine, for its sound
+					FString Named, Family;
+					B->TryGetStringField(TEXT("engine"), Named);
+					B->TryGetStringField(TEXT("family"), Family);
+					double LeanDeg = 0.0;
+					B->TryGetNumberField(TEXT("lean_deg"), LeanDeg);
+					M.EngineKind = int32(TorqueTraffic::Bikers::EngineFor(TCHAR_TO_UTF8(*Named), TCHAR_TO_UTF8(*Family), LeanDeg, N));
+				}
 				M.bOk = M.Bike != INDEX_NONE && M.Wheel[0] != INDEX_NONE && M.Wheel[1] != INDEX_NONE && M.Rider != INDEX_NONE && M.Arm != INDEX_NONE && Head != INDEX_NONE;
 				Bikes.Add(M);
 			}
@@ -224,6 +233,30 @@ void ATorqueAIBikers::Load()
 		   : TEXT(" (none made on this PC: Tools/blender_ai_bikers.py --bought; the bikers ride V2 bikes only)"));
 }
 
+int32 ATorqueAIBikers::ModelFor(uint32 Id) const
+{
+	// (V2 and V3 bikes: half the bikers on each when there are V3 bikes in, by id, so co-op machines agree)
+	TArray<int32, TInlineAllocator<32>> Usable, UsableV3;
+	for (int32 I = 0; I < Bikes.Num(); ++I)
+		if (Bikes[I].bOk) (Bikes[I].bV3 ? UsableV3 : Usable).Add(I);
+	if (Usable.Num() == 0) Swap(Usable, UsableV3);
+	if (Usable.Num() == 0) return INDEX_NONE;
+	const uint32 Pick = TAB::Hash(Id);
+	const TArray<int32, TInlineAllocator<32>>& From = UsableV3.Num() && (TAB::Hash(Id ^ 0x9E3779B9u) & 1u) ? UsableV3 : Usable;
+	return From[int32(Pick % uint32(From.Num()))];
+}
+
+int32 ATorqueAIBikers::EngineOf(const UWorld* InWorld, uint32 Id)
+{
+	if (!InWorld) return INDEX_NONE;
+	for (TActorIterator<ATorqueAIBikers> It(const_cast<UWorld*>(InWorld)); It; ++It)
+	{
+		const int32 M = It->ModelFor(Id);
+		return It->Bikes.IsValidIndex(M) ? It->Bikes[M].EngineKind : INDEX_NONE;
+	}
+	return INDEX_NONE;
+}
+
 // --- Every frame -----------------------------------------------------------------------------------------------------
 
 void ATorqueAIBikers::Tick(float DeltaSeconds)
@@ -238,17 +271,13 @@ void ATorqueAIBikers::Tick(float DeltaSeconds)
 	if (const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr)
 		Eye = PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : (PC->GetPawn() ? PC->GetPawn()->GetActorLocation() : FVector::ZeroVector);
 
-	// (V2 and V3 bikes: half the bikers on each when there are V3 bikes in, by id, so co-op machines agree)
-	TArray<int32> Usable, UsableV3;
-	for (int32 I = 0; I < Bikes.Num(); ++I)
-		if (Bikes[I].bOk) (Bikes[I].bV3 ? UsableV3 : Usable).Add(I);
-	if (Usable.Num() == 0) Swap(Usable, UsableV3);
+	const bool bAny = Bikes.ContainsByPredicate([](const FModel& Bk) { return Bk.bOk; });
 	// (each piece's instances this frame, and the rider pieces' colours)
 	TArray<TArray<FTransform>> At;
 	TArray<TArray<float>> Tint;
 	At.SetNum(Parts.Num());
 	Tint.SetNum(Parts.Num());
-	if (Views && Usable.Num())
+	if (Views && bAny)
 		for (const TorqueTraffic::VehicleView& V : *Views)
 		{
 			if (V.Kind != TorqueTraffic::EKind::Biker) continue;
@@ -258,11 +287,8 @@ void ATorqueAIBikers::Tick(float DeltaSeconds)
 			S.Id = V.Id;
 			S.X = V.X; S.Y = V.Y; S.Z = V.Z;
 			S.Yaw = V.Yaw; S.Pitch = V.Pitch; S.Lean = V.Lean; S.V = V.V;
-			{
-				const uint32 Pick = TAB::Hash(V.Id);
-				const TArray<int32>& From = UsableV3.Num() && (TAB::Hash(V.Id ^ 0x9E3779B9u) & 1u) ? UsableV3 : Usable;
-				S.Model = From[int32(Pick % uint32(From.Num()))];
-			}
+			S.Model = ModelFor(V.Id);
+			if (S.Model < 0) continue;
 			S.Dist = Dist;
 			Shown.Add(S);
 			FAnim& A = Anims.FindOrAdd(V.Id);

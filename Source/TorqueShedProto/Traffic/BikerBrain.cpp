@@ -201,7 +201,8 @@ Out Step(const Rider& R, State& S, const Road& Rd, const std::vector<Other>& Nea
 	const double V = S.Speed;
 	const double OtherCentre = OtherLaneCentre(Rd);
 	const bool bCanUseOtherLane = Rd.OtherLaneWidth > 0.0;
-	const double Home = R.RidePos + (R.Group >= 0 && (R.GroupSlot % 2) == 1 ? 0.75 : 0.0);   // (a group rides staggered)
+	// (a group rides staggered; [179] whoever's on the crown side of the stagger still in its own lane)
+	const double Home = std::min(R.RidePos + (R.Group >= 0 && (R.GroupSlot % 2) == 1 ? 0.75 : 0.0), Rd.HomeMax);
 
 	// --- The speed it wants: its pace, the bend ahead, a player it's letting go -------------------------------------
 	double Want = std::min(R.Pace * Rd.Limit * (Rd.bTown ? 0.97 : 1.0), R.MaxSpeed);
@@ -688,6 +689,8 @@ void Install(Stream& Traffic)
 		Rd.bOneWay = At.OneWay != 0;
 		Rd.OtherLaneWidth = std::max(0.0, 2.0 * (In.RoadHalf - In.LaneHalf));
 		if (In.RoadHalf < 2.3 && !Rd.bOneWay) Rd.OtherLaneWidth = 0.0;   // (a single-track lane: no overtaking)
+		// [179] (two-way with a lane each: its edge stays on its own side of the middle unless it is passing)
+		if (!Rd.bOneWay && Rd.OtherLaneWidth > 0.0) Rd.HomeMax = std::max(0.0, In.LaneCentre - BikeHalfWidth - 0.3);
 		Rd.SightClear = In.SightClear;
 		Rd.BendSpeed = In.BendSpeed;
 		Rd.BendAhead = 0.0;   // (the stream's BendSpeed is already what can be ridden now)
@@ -743,6 +746,51 @@ void Install(Stream& Traffic)
 			for (auto It = B->Of.begin(); It != B->Of.end();)
 				It = B->Calls - It->second.Seen > 4000 ? B->Of.erase(It) : std::next(It);
 	});
+}
+}
+}
+
+namespace TorqueTraffic
+{
+namespace Bikers
+{
+Engine EngineFor(const char* Named, const char* Family, double LeanDeg, int Model)
+{
+	auto Is = [](const char* A, const char* B) {
+		if (!A) return false;
+		for (; *A && *B; ++A, ++B)
+			if ((*A | 32) != (*B | 32)) return false;
+		return *A == 0 && *B == 0;
+	};
+	static const char* Names[] = {"twin360", "triple", "inline4", "vtwin", "single", "parallel", "boxer"};
+	for (int K = 0; K < int(Engine::Count); ++K)
+		if (Is(Named, Names[K])) return Engine(K);
+	if (Is(Family, "Sport")) return Engine::Inline4;
+	if (Is(Family, "Naked")) return (Model & 1) ? Engine::Inline4 : Engine::Triple;
+	if (Is(Family, "Adventure")) return (Model & 1) ? Engine::Parallel : Engine::Boxer;
+	if (Is(Family, "Cruiser") || Is(Family, "Chopper")) return Engine::VTwin;
+	if (Is(Family, "Cafe")) return Engine::Twin360;
+	if (Is(Family, "Classic")) return Engine::Parallel;
+	if (Is(Family, "MX") || Is(Family, "Scrambler")) return Engine::Single;
+	// (by how it's ridden: tucked in, a sports four; laid back, a V twin; upright, a twin or a triple)
+	if (LeanDeg >= 20.0) return Engine::Inline4;
+	if (LeanDeg <= -1.0) return Engine::VTwin;
+	if (LeanDeg >= 8.0) return (Model & 1) ? Engine::Inline4 : Engine::Triple;
+	return Engine::Parallel;
+}
+
+const Revs& RevsOf(Engine E)
+{
+	static const Revs Table[int(Engine::Count)] = {
+		{{10, 16, 22, 28, 34, 55}, 0.55, 0.72, 1.45},   // twin360: a cafe racer's, revs a little
+		{{11, 18, 25, 32, 40, 65}, 0.58, 0.72, 1.6},    // triple
+		{{13, 21, 29, 37, 46, 80}, 0.6, 0.7, 1.85},     // inline4: rung out high
+		{{9, 15, 21, 27, 33, 52}, 0.5, 0.68, 1.22},     // vtwin: short revs, long gears, a lope
+		{{8, 13, 18, 23, 28, 40}, 0.55, 0.72, 1.45},    // single
+		{{10, 16, 23, 30, 37, 58}, 0.55, 0.72, 1.5},    // parallel twin
+		{{10, 17, 24, 31, 38, 62}, 0.55, 0.7, 1.4},     // boxer
+	};
+	return Table[std::min(std::max(int(E), 0), int(Engine::Count) - 1)];
 }
 }
 }

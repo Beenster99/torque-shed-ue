@@ -79,6 +79,9 @@ int TrafficRide(const RidePlan& Plan)
 								Sx.Junction, Sx.Turn, Vx->ClearedS);
 				}
 	};
+	std::map<uint32_t, int> SeenKind;
+	int BikerSteps = 0, BikerOver = 0;
+	double WorstBikerEdge = 1e9;
 	std::vector<Rider> Riders(1);
 	Riders[0].Id = 1;
 	T.SetRiderRail(1, RoadId);
@@ -204,6 +207,22 @@ int TrafficRide(const RidePlan& Plan)
 		SumOut += double(T.Vehicles().size());
 		for (const Vehicle& Ve : T.Vehicles())
 			if ((Ve.Kind == EKind::BusSingle || Ve.Kind == EKind::BusDouble) && std::find(Buses.begin(), Buses.end(), Ve.Id) == Buses.end()) Buses.push_back(Ve.Id);
+		// [179] Which kinds came out (beenster, 177 co-op ride: "We didnt see any trucks or buses on our 50mile ride"), and
+		// bikers on the oncoming side of the middle when not passing or filtering ("riders coming in the opposite
+		// direction need to stay in lane unless they are overtaking").
+		for (const Vehicle& Ve : T.Vehicles())
+		{
+			SeenKind[Ve.Id] = int(Ve.Kind);
+			if (Ve.Kind != EKind::Biker || Ve.Out || Ve.V < 2.0) continue;
+			const Rail* Vr = T.RailOf(Ve.Rail);
+			if (!Vr) continue;
+			const Rail::Sample Va = Vr->At(Ve.S);
+			if (Va.OneWay != 0 || Va.Half < 2.3 || Va.Junction) continue;
+			++BikerSteps;
+			const double Edge = std::fabs(T.LaneOffset(*Vr, Ve.S, Ve.Dir, Ve.Kind)) - Ve.Shift - 0.45;
+			if (Edge < 0.0) ++BikerOver;
+			WorstBikerEdge = std::min(WorstBikerEdge, Edge);
+		}
 		++Steps;
 	}
 	const TorqueTraffic::Stream::Check& C = T.Checks;
@@ -217,6 +236,17 @@ int TrafficRide(const RidePlan& Plan)
 	std::printf("traffic: %d of the side roads' rails are mostly one way (a dual's other half, or one-way streets)\n", DualHalves);
 	std::printf("traffic: single track: pulled over %d times, squeezed %d steps (worst %.2f m short)\n", C.PulledOver, C.Squeezed, C.WorstSqueeze);
 	Fails += Watch.Report(T);
+	{
+		int ByKind[int(EKind::Count)] = {};
+		for (const auto& Kv : SeenKind) ++ByKind[Kv.second];
+		std::printf("traffic: kinds out:");
+		for (int K = 0; K < int(EKind::Count); ++K) std::printf(" %s %d", KindName(EKind(K)), ByKind[K]);
+		std::printf("\n");
+		const int Heavy = ByKind[int(EKind::LorryRigid)] + ByKind[int(EKind::Artic)] + ByKind[int(EKind::BusSingle)] + ByKind[int(EKind::BusDouble)] + ByKind[int(EKind::Coach)];
+		std::printf("traffic: lorries, buses and coaches: %d of %zu (%.1f%%)\n", Heavy, SeenKind.size(), 100.0 * Heavy / std::max<size_t>(SeenKind.size(), 1));
+		std::printf("traffic: bikers over the middle while not passing: %d of %d steps (worst edge %.2f m)\n", BikerOver, BikerSteps, WorstBikerEdge);
+		Fails += BikerOver > BikerSteps / 100;   // (1%: moments easing back in after a pass; 4.2% before 179)
+	}
 	if (!Jolts.empty())
 	{
 		std::sort(Jolts.begin(), Jolts.end());

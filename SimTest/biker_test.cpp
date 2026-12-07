@@ -178,6 +178,18 @@ Scene Base(uint64_t Seed = 7, double Pace = 1.08)
 
 int main()
 {
+	{
+		// [179] Engines by bike type (beenster: "appropriate sounds for their bike type"), and a four revs higher than a twin
+		using TorqueTraffic::Bikers::Engine;
+		using TorqueTraffic::Bikers::EngineFor;
+		using TorqueTraffic::Bikers::RevsOf;
+		Check(EngineFor("", "Sport", 34.0, 1) == Engine::Inline4, "a sports bike has a four");
+		Check(EngineFor("", "Cruiser", -4.0, 3) == Engine::VTwin, "a cruiser has a V twin");
+		Check(EngineFor("", "Cafe", 26.0, 4) == Engine::Twin360, "a cafe racer has a twin");
+		Check(EngineFor("single", "Sport", 34.0, 1) == Engine::Single, "the json's engine wins");
+		Check(EngineFor("", "", -4.0, 14) == Engine::VTwin && EngineFor("", "", 34.0, 9) == Engine::Inline4, "unknown family: by how its rider sits");
+		Check(RevsOf(Engine::Inline4).High > RevsOf(Engine::VTwin).High + 0.4, "a four rings out higher than a V twin");
+	}
 	const double Mph = 0.44704;
 	std::printf("AI bikers: riding, overtaking, filtering and greetings\n");
 

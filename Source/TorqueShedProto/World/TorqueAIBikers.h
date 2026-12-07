@@ -43,6 +43,9 @@ public:
 	static void AddCapsules(const UWorld* InWorld, double X, double Y, double Z, std::vector<TorqueSim::ContactCapsule>& Out);
 	// For the log and TorqueShedTest ("aibikers:count", "aibikers:models", "aibikers:where").
 	static FString Test(const UWorld* InWorld, const FString& What);
+	// [179] The engine a biker's bike has (TorqueTraffic::Bikers::Engine, as an int: its sound traffic_biker_<n>), or -1
+	// when the models aren't in (TrafficSound then picks by id).
+	static int32 EngineOf(const UWorld* InWorld, uint32 Id);
 
 	static constexpr double DrawM = 900.0;   // drawn within this of the camera (m)
 
@@ -57,6 +60,7 @@ private:
 		FVector HeadLamp = FVector::ZeroVector, TailLamp = FVector::ZeroVector;   // (the middles of their lenses)
 		bool bLamps = false;
 		double HeadPitchDeg = 0.0;
+		int32 EngineKind = 0;   // [179] TorqueTraffic::Bikers::Engine
 		bool bV3 = false;   // [178] a V3 (bought) bike's AI version (Data/RideUK/Bought), only on the PC that made it
 		bool bOk = false;
 	};
@@ -72,6 +76,7 @@ private:
 	FTransform Fix = FTransform::Identity;
 	bool bLoaded = false, bMissingLogged = false;
 	void Load();
+	int32 ModelFor(uint32 Id) const;   // which of Bikes a biker rides (by id, the same on every co-op machine), or -1
 	int32 MakePart(UStaticMesh* Mesh, UMaterialInterface* Material, bool bTinted, const TCHAR* PartName, bool bShadow = true);
 
 	// Each biker's own: how far its wheels have turned, its gesture under way.

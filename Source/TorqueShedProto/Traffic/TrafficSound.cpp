@@ -1,9 +1,11 @@
 // [AI traffic, stage 5] The traffic's sounds: see TrafficSound.h.
 #include "Traffic/TrafficSound.h"
 
+#include "Traffic/BikerBrain.h"
 #include "Traffic/TrafficCore.h"
 #include "Traffic/TrafficHooks.h"
 #include "TorqueAudio/TorqueSfx.h"
+#include "World/TorqueAIBikers.h"
 #include "World/TorqueTraffic.h"
 
 #include "Camera/PlayerCameraManager.h"
@@ -59,9 +61,17 @@ const FVoice& VoiceOf(TT::EKind K)
 
 constexpr int32 BikerSounds = 7;   // traffic_biker_0..6 (Data/Audio/Traffic/manifest.json "bikers")
 
-FString EngineOf(const TT::VehicleView& V)
+// [179] A biker's engine: its bike model's (ATorqueAIBikers::EngineOf: a sports four, a cruiser's V twin...), by id
+// when the models aren't in.
+int32 BikerEngine(const UWorld* InWorld, const TT::VehicleView& V)
 {
-	if (V.Kind == TT::EKind::Biker) return FString::Printf(TEXT("traffic_biker_%d"), int32(V.Id % BikerSounds));
+	const int32 E = ATorqueAIBikers::EngineOf(InWorld, V.Id);
+	return E >= 0 && E < BikerSounds ? E : int32(V.Id % BikerSounds);
+}
+
+FString EngineOf(const UWorld* InWorld, const TT::VehicleView& V)
+{
+	if (V.Kind == TT::EKind::Biker) return FString::Printf(TEXT("traffic_biker_%d"), BikerEngine(InWorld, V));
 	return VoiceOf(V.Kind).Engine;
 }
 
@@ -222,7 +232,7 @@ void ATorqueTrafficSound::Tick(float DeltaSeconds)
 		Ears[S]->SetWorldLocation(Pos);
 		if (!L.Engine) L.Engine = Sfx->MakeLoop(Ears[S], FVector::ZeroVector, Voice.Db, Voice.UnitCm);
 		if (!L.Tyres) L.Tyres = Sfx->MakeLoop(Ears[S], FVector(0, 0, -50.0), Voice.TyreDb, Voice.UnitCm);
-		const FString Engine = TTS::EngineOf(V);
+		const FString Engine = TTS::EngineOf(GetWorld(), V);
 		if (Sfx->LoopSound(L.Engine) != Engine) Sfx->SetLoop(L.Engine, Engine);
 		const FString Tyres = Voice.Tyres;
 		if (Sfx->LoopSound(L.Tyres) != Tyres) Sfx->SetLoop(L.Tyres, Tyres);
@@ -234,8 +244,20 @@ void ATorqueTrafficSound::Tick(float DeltaSeconds)
 		const double Doppler = FMath::Clamp((343.0 + Away) / FMath::Max(150.0, 343.0 - Towards), 0.75, 1.3);
 		L.Doppler += (Doppler - L.Doppler) * FMath::Min(1.0, Dt * 10.0);
 
-		// The gearbox: change up near the top of a gear, down well below the one under it.
-		const std::vector<double>& G = Voice.Gears;
+		// The gearbox: change up near the top of a gear, down well below the one under it. [179] A biker's by its engine
+		// (beenster, 177 co-op ride: "Bikers need to have rev sounds matching their speeds and appropriate sounds for
+		// their bike type"): a sports four rung out high through six close gears, a cruiser's twin short-shifted.
+		std::vector<double> BikerGears;
+		double PIdle = Voice.PIdle, PLow = Voice.PLow, PHigh = Voice.PHigh;
+		if (V.Kind == TT::EKind::Biker)
+		{
+			const TorqueTraffic::Bikers::Revs& Rv = TorqueTraffic::Bikers::RevsOf(TorqueTraffic::Bikers::Engine(TTS::BikerEngine(GetWorld(), V)));
+			BikerGears.assign(std::begin(Rv.Gears), std::end(Rv.Gears));
+			PIdle = Rv.Idle;
+			PLow = Rv.Low;
+			PHigh = Rv.High;
+		}
+		const std::vector<double>& G = V.Kind == TT::EKind::Biker ? BikerGears : Voice.Gears;
 		const int32 Top = int32(G.size()) - 1;
 		L.Gear = FMath::Clamp(L.Gear, 0, Top);
 		if (L.Gear < Top && V.V > G[size_t(L.Gear)] * 0.97) ++L.Gear;
@@ -243,8 +265,9 @@ void ATorqueTrafficSound::Tick(float DeltaSeconds)
 		const double Lo = L.Gear > 0 ? G[size_t(L.Gear - 1)] * 0.8 : 0.0, Hi = G[size_t(L.Gear)];
 		const double Frac = FMath::Clamp((V.V - Lo) / FMath::Max(0.5, Hi - Lo), 0.0, 1.0);
 		const double Load = FMath::Clamp(V.Accel / 2.5, -1.0, 1.0);
-		double Want = V.V < 0.4 ? Voice.PIdle : Voice.PLow + (Voice.PHigh - Voice.PLow) * Frac;
-		Want *= 1.0 + 0.04 * Load;
+		double Want = V.V < 0.4 ? PIdle : PLow + (PHigh - PLow) * Frac;
+		// (a bike's revs answer the throttle more: up on the gas, down shut off)
+		Want *= 1.0 + (V.Kind == TT::EKind::Biker ? 0.08 : 0.04) * Load;
 		L.Pitch += (Want - L.Pitch) * FMath::Min(1.0, Dt * 9.0);
 		Sfx->SetLoopPitch(L.Engine, float(L.Pitch * L.Doppler));
 		const double EngineDb = Voice.Db + (V.V < 0.4 ? -5.0 : 0.0) + (Load > 0.0 ? 4.0 * Load : 3.0 * Load) + (V.Braking ? -3.0 : 0.0);
