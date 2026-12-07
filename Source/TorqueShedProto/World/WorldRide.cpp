@@ -2916,6 +2916,16 @@ double RidePlan::GroundUncut(double X, double Z, double Coarse, bool NoBores, bo
 	// one it joins: the ground came up through the ring's tarmac where an edge was eased onto its neighbour)
 	if (Hit.Which > 0 && !Hit.Deck && Hit.Dist <= Hit.Half + 2.0 && PaintedRingNear(P2(X, Z), 3.0) >= 0)
 		Height = std::fmin(Height, JoinedHeight(Hit.Which, P2(X, Z), Hit.Height + Hit.Cross));
+	// ([stage 7] and under any side road near a junction the same way: its tarmac is settled onto the road or junction
+	// piece it joins (Settle in RoadPieceIn), up to 20 cm under its own line on a short steep link, and the ground cut to
+	// its line showed through the tarmac, Ambleside. WHOLE_LANDJOINOLD: as before)
+#if defined(_MSC_VER)
+	static constexpr bool LandJoinOld = false;
+#else
+	static const bool LandJoinOld = std::getenv("WHOLE_LANDJOINOLD") != nullptr;
+#endif
+	if (!LandJoinOld && WholeJunctions && Hit.Which > 0 && !(Hit.Dist <= Hit.Half + 2.0 && PaintedRingNear(P2(X, Z), 3.0) >= 0) && !Hit.Deck && !Hit.Bore && Hit.Dist <= Hit.Half + 1.0)
+		Height = std::fmin(Height, JoinedHeight(Hit.Which, P2(X, Z), Height));
 	const double Wider = std::fmax(0.0, Coarse - 4.0);
 	const double Flat = Hit.Half + Bench + Wider;
 	// ([build 154] beenster: "the grass needs to meet the road on the same plane... Buttertubs is how I want
