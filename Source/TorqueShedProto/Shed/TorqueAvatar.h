@@ -139,6 +139,21 @@ public:
 	bool IsValid() const { return Driver != nullptr; }
 	FString Name;
 
+	// [ragdoll] Thrown off the bike (beenster, Dec 3: "ragdoll physics for the avatars when they fall
+	// off the bike"): the body let go limp from the pose it was last in, moving at Vel (world cm/s) and
+	// turning at Spin (world rad/s). Its joints are points on sticks (Verlet), the knees bending only
+	// the way knees do, the spine and neck only so far; they fall, tumble and slide on the ground till
+	// the body lies still. False when it can't (no pose yet, or a body without the mannequin's bones).
+	bool StartRagdoll(const FVector& Vel, const FVector& Spin);
+	// One frame of it, posing the body. Ground: the ground under a point (a point on it and its
+	// normal; false: none found). Wall: whether the path between two points is blocked (where, and
+	// the face's normal).
+	void StepRagdoll(double Dt, TFunctionRef<bool(const FVector&, FVector&, FVector&)> Ground,
+		TFunctionRef<bool(const FVector&, const FVector&, FVector&, FVector&)> Wall);
+	void StopRagdoll();
+	bool IsRagdoll() const { return bRagdoll; }
+	FVector RagdollPelvis() const { return bRagdoll && RagPelvis >= 0 ? Rag[RagPelvis].X : FVector::ZeroVector; }
+
 private:
 	UPoseableMeshComponent* Driver = nullptr;
 	TWeakObjectPtr<AActor> Spawned;   // the MetaHuman Blueprint, when one is listed (older avatars.json)
@@ -192,6 +207,21 @@ private:
 	FVector HeadAtC = FVector::ZeroVector;   // the head joint and its turn as last posed (component space)
 	FQuat HeadTurnC = FQuat::Identity;
 	bool bPosed = false;
+	TArray<FVector> LastP;   // [ragdoll] each driven bone's joint and turn from rest as last posed (component space)
+	TArray<FQuat> LastD;
+	// [ragdoll] The body's points (world cm) and the sticks between them.
+	struct FRagPoint { FVector X = FVector::ZeroVector, Was = FVector::ZeroVector, RestC = FVector::ZeroVector; double R = 5.0; bool bTouch = false; };
+	struct FRagStick { int32 A = 0, B = 0; double Min = 0.0, Max = 0.0; };
+	TArray<FRagPoint> Rag;
+	TArray<FRagStick> Sticks;
+	TArray<int32> RagOfBone;   // per driven bone: its point, or INDEX_NONE
+	int32 RagPelvis = INDEX_NONE, RagCrown = INDEX_NONE, RagKnuckle[2] = {INDEX_NONE, INDEX_NONE}, RagToe[2] = {INDEX_NONE, INDEX_NONE};
+	bool bRagdoll = false, bRagStill = false;
+	double RagFor = 0.0, RagStillFor = 0.0, RagKneeSign = 1.0;
+	FVector RagGroundAt = FVector::ZeroVector, RagGroundN = FVector::UpVector, RagStartAt = FVector::ZeroVector;
+	bool bRagGround = false;
+	void RagdollConstrain();
+	void RagdollPose();
 	// A hand's frame on a bar (component space): its turn, its wrist, the palm's way (the riding grips
 	// and the tools share it), and its fingers and thumb wrapped round the bar, joint by joint.
 	void HandRest(int32 S, FVector& Aim0, FVector& Across0, FVector& Palm0) const;

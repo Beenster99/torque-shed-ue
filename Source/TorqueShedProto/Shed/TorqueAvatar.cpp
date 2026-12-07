@@ -869,6 +869,12 @@ void FTorqueAvatar::Destroy()
 	if (Driver) Driver->DestroyComponent();
 	Driver = nullptr;
 	Bones.Reset();
+	bRagdoll = false;
+	Rag.Reset();
+	Sticks.Reset();
+	LastP.Reset();
+	LastD.Reset();
+	bPosed = false;
 }
 
 bool FTorqueAvatar::Build(AActor* Owner, USceneComponent* Parent, int32 Index)
@@ -1245,6 +1251,8 @@ void FTorqueAvatar::Pose(const FTorqueAvatarInput& In, double Dt)
 		Driver->SetBoneTransformByName(Bones[I].Name, T, EBoneSpaces::ComponentSpace);
 	}
 	PoseFace();
+	LastP = P;
+	LastD = D;
 	HeadAtC = P[Head];
 	HeadTurnC = D[Head];
 	bPosed = true;
@@ -2077,6 +2085,8 @@ void FTorqueAvatar::PoseRiding(const FTorqueRideTargets& Tg)
 	for (int32 I = 0; I < N; ++I)
 		Driver->SetBoneTransformByName(Bones[I].Name, FTransform(D[I] * Bones[I].RestQ, P[I]), EBoneSpaces::ComponentSpace);
 	PoseFace();
+	LastP = P;
+	LastD = D;
 	RideHead = Rel.TransformPosition(P[Head]);
 	RideHeadTurn = RelQ * D[Head] * RelQ.Inverse();
 	bRode = true;
@@ -2109,4 +2119,361 @@ void FTorqueAvatar::PoseRiding(const FTorqueRideTargets& Tg)
 			RideReport.MiddleCurlDeg[S] = CurlOf(2);
 		}
 	}
+}
+
+// [ragdoll] Thrown off the bike: the joints as points on sticks (Verlet), let go from the last pose.
+bool FTorqueAvatar::StartRagdoll(const FVector& Vel, const FVector& Spin)
+{
+	using namespace TorqueAvatarMath;
+	if (!Driver || LastP.Num() != Bones.Num() || LastD.Num() != Bones.Num()) return false;
+	if (Pelvis == INDEX_NONE || Spine[1] == INDEX_NONE || Spine[2] == INDEX_NONE || Neck == INDEX_NONE || Head == INDEX_NONE) return false;
+	const FTransform CT = Driver->GetComponentTransform();
+	const double Sc = CT.GetScale3D().Z;
+	Rag.Reset();
+	Sticks.Reset();
+	RagOfBone.Init(INDEX_NONE, Bones.Num());
+	// A point at a joint (or a spot on a bone, From's turn carrying its rest offset) and how far the
+	// flesh round it stands off the ground (world cm).
+	auto AddAt = [&](const FVector& NowC, const FVector& RestC, double Rad) {
+		FRagPoint Pt;
+		Pt.X = Pt.Was = CT.TransformPosition(NowC);
+		Pt.RestC = RestC;
+		Pt.R = Rad;
+		return Rag.Add(Pt);
+	};
+	auto AddBone = [&](int32 I, double Rad) {
+		if (I == INDEX_NONE) return (int32)INDEX_NONE;
+		RagOfBone[I] = AddAt(LastP[I], Bones[I].Rest, Rad);
+		return RagOfBone[I];
+	};
+	auto OnBone = [&](int32 I, const FVector& RestC, double Rad) {
+		return AddAt(LastP[I] + LastD[I].RotateVector(RestC - Bones[I].Rest), RestC, Rad);
+	};
+	RagPelvis = AddBone(Pelvis, 13.0);
+	const int32 Mid = AddBone(Spine[1], 13.0), Chest = AddBone(Spine[2], 14.0), NeckP = AddBone(Neck, 7.0), HeadP = AddBone(Head, 11.0);
+	RagCrown = OnBone(Head, Bones[Head].Rest + Up * 16.0, 10.0);
+	int32 Sh[2], El[2], Wr[2], Hp[2], Kn[2], An[2];
+	for (int32 S = 0; S < 2; ++S)
+	{
+		Sh[S] = AddBone(UpperArm[S], 8.0);
+		El[S] = AddBone(LowerArm[S], 6.0);
+		Wr[S] = AddBone(HandBone[S], 5.0);
+		Hp[S] = AddBone(Thigh[S], 10.0);
+		Kn[S] = AddBone(Calf[S], 7.0);
+		An[S] = AddBone(FootBone[S], 6.0);
+		const int32 K = Finger[S][2][0];
+		const FVector W0 = Bones[HandBone[S]].Rest, E0 = Bones[LowerArm[S]].Rest;
+		RagKnuckle[S] = OnBone(HandBone[S], K != INDEX_NONE ? Bones[K].Rest : W0 + (W0 - E0) * 0.4, 4.0);
+		const FVector F0 = Bones[FootBone[S]].Rest;
+		RagToe[S] = OnBone(FootBone[S], bBall[S] ? BallRest[S] : F0 + Fwd * 14.0 - Up * 6.0, 5.0);
+	}
+	// Sticks: rest lengths (world) times Min..Max.
+	auto Stick = [&](int32 A, int32 B, double MinK, double MaxK) {
+		if (A == INDEX_NONE || B == INDEX_NONE || A == B) return;
+		const double L = (Rag[A].RestC - Rag[B].RestC).Size() * Sc;
+		if (L < 0.5) return;
+		FRagStick St;
+		St.A = A;
+		St.B = B;
+		St.Min = L * MinK;
+		St.Max = L * MaxK;
+		Sticks.Add(St);
+	};
+	auto Bone = [&](int32 A, int32 B) { Stick(A, B, 1.0, 1.0); };
+	// The bones.
+	Bone(RagPelvis, Mid); Bone(Mid, Chest); Bone(Chest, NeckP); Bone(NeckP, HeadP); Bone(HeadP, RagCrown);
+	for (int32 S = 0; S < 2; ++S)
+	{
+		Bone(Chest, Sh[S]); Bone(Sh[S], El[S]); Bone(El[S], Wr[S]); Bone(Wr[S], RagKnuckle[S]);
+		Bone(RagPelvis, Hp[S]); Bone(Hp[S], Kn[S]); Bone(Kn[S], An[S]); Bone(An[S], RagToe[S]);
+	}
+	// The hips and the shoulders held in their shape.
+	Bone(Hp[0], Hp[1]); Bone(Hp[0], Mid); Bone(Hp[1], Mid);
+	Bone(Sh[0], Sh[1]); Bone(Sh[0], NeckP); Bone(Sh[1], NeckP); Bone(Sh[0], Mid); Bone(Sh[1], Mid);
+	// The spine bends and twists only so far; the head nods and turns only so far on the neck.
+	Stick(RagPelvis, Chest, 0.82, 1.02);
+	Stick(RagPelvis, NeckP, 0.80, 1.02);
+	for (int32 S = 0; S < 2; ++S) Stick(Hp[S], Sh[S], 0.80, 1.03);
+	Stick(Chest, HeadP, 0.88, 1.01);
+	Stick(Chest, RagCrown, 0.82, 1.02);
+	Stick(NeckP, RagCrown, 0.92, 1.0);
+	for (int32 S = 0; S < 2; ++S) Stick(Sh[S], RagCrown, 0.75, 1.15);
+	// Elbows, wrists, knees and ankles bend only so far.
+	for (int32 S = 0; S < 2; ++S)
+	{
+		Stick(Sh[S], Wr[S], 0.32, 1.0);
+		Stick(El[S], RagKnuckle[S], 0.80, 1.0);
+		Stick(Hp[S], An[S], 0.36, 1.0);
+		Stick(Kn[S], RagToe[S], 0.86, 1.06);
+		Stick(Chest, Kn[S], 0.50, 1.02);   // (a knee no nearer the chest than that)
+		Stick(Hp[1 - S], Kn[S], 0.80, 1.25);   // (the legs spread, or crossed, only so far)
+	}
+	// Limbs kept out of the body and off each other (a floor only: no rest length to hold them to).
+	auto Apart = [&](int32 A, int32 B, double Gap) {
+		if (A == INDEX_NONE || B == INDEX_NONE) return;
+		FRagStick St;
+		St.A = A;
+		St.B = B;
+		St.Min = Gap;
+		St.Max = 1.0e9;
+		Sticks.Add(St);
+	};
+	for (int32 S = 0; S < 2; ++S)
+		for (int32 Limb : {El[S], Wr[S], RagKnuckle[S], Kn[S], An[S]})
+			for (int32 Body : {RagPelvis, Mid, Chest})
+				Apart(Limb, Body, (Rag[Limb].R + Rag[Body].R) * 0.85);
+	Apart(Kn[0], Kn[1], 12.0);
+	Apart(An[0], An[1], 11.0);
+	Apart(Kn[0], HeadP, 16.0);
+	Apart(Kn[1], HeadP, 16.0);
+	// The way knees bend: about the hips' line, so the knee's ahead of the hip-to-ankle line.
+	{
+		const FVector Line0 = (Bones[FootBone[0]].Rest - Bones[Thigh[0]].Rest).GetSafeNormal();
+		const FVector Side0 = (Bones[Thigh[1]].Rest - Bones[Thigh[0]].Rest).GetSafeNormal();
+		RagKneeSign = FVector::DotProduct(FVector::CrossProduct(Line0, Side0), Fwd) >= 0.0 ? 1.0 : -1.0;
+	}
+	// Moving as the bike was, turning about the pelvis; one step's worth back for Verlet.
+	const double H = 1.0 / 120.0;
+	const FVector About = Rag[RagPelvis].X;
+	for (FRagPoint& Pt : Rag)
+		Pt.Was = Pt.X - (Vel + FVector::CrossProduct(Spin, Pt.X - About)) * H;
+	bRagdoll = true;
+	bRagStill = false;
+	bRagGround = false;
+	RagFor = RagStillFor = 0.0;
+	RagStartAt = About;
+	// Lying, the body reaches well outside the box a standing figure's bounds give: drawn further out
+	// so it isn't culled, nor its shadow, at the screen's edges.
+	auto Widen = [](USceneComponent* C, double K) {
+		if (UPrimitiveComponent* Pc = Cast<UPrimitiveComponent>(C)) Pc->SetBoundsScale((float)(Pc->BoundsScale * K));
+	};
+	Widen(Driver, 2.5);
+	for (const TWeakObjectPtr<USceneComponent>& P : Parts) Widen(P.Get(), 2.5);
+	if (JacketPart.IsValid() && !Parts.Contains(JacketPart)) Widen(JacketPart.Get(), 2.5);
+	UE_LOG(LogTemp, Log, TEXT("Torque: ragdoll: %s thrown at %.1f m/s (%s), spin %.1f rad/s; %d points, %d sticks"),
+		*Name, Vel.Size() / 100.0, *(Vel / 100.0).ToCompactString(), Spin.Size(), Rag.Num(), Sticks.Num());
+	return true;
+}
+
+void FTorqueAvatar::StopRagdoll()
+{
+	if (!bRagdoll) return;
+	bRagdoll = false;
+	auto Narrow = [](USceneComponent* C) {
+		if (UPrimitiveComponent* Pc = Cast<UPrimitiveComponent>(C)) Pc->SetBoundsScale(Pc->BoundsScale / 2.5f);
+	};
+	if (Driver) Narrow(Driver);
+	for (const TWeakObjectPtr<USceneComponent>& P : Parts) Narrow(P.Get());
+	if (JacketPart.IsValid() && !Parts.Contains(JacketPart)) Narrow(JacketPart.Get());
+	Rag.Reset();
+	Sticks.Reset();
+}
+
+void FTorqueAvatar::RagdollConstrain()
+{
+	for (const FRagStick& St : Sticks)
+	{
+		FRagPoint& A = Rag[St.A];
+		FRagPoint& B = Rag[St.B];
+		const FVector Dv = B.X - A.X;
+		const double L = Dv.Size();
+		if (L < 1.0e-3) continue;
+		const double Want = FMath::Clamp(L, St.Min, St.Max);
+		if (Want == L) continue;
+		const FVector Fix = Dv * (0.5 * (L - Want) / L);
+		A.X += Fix;
+		B.X -= Fix;
+	}
+	// The knees bend forward only: a knee behind its hip-to-ankle line (about the hips' line) is
+	// pushed through to the front, the hip and ankle a little the other way.
+	const int32 Hp[2] = {RagOfBone[Thigh[0]], RagOfBone[Thigh[1]]};
+	const FVector HipLine = (Rag[Hp[1]].X - Rag[Hp[0]].X).GetSafeNormal();
+	for (int32 S = 0; S < 2; ++S)
+	{
+		FRagPoint& Hip = Rag[Hp[S]];
+		FRagPoint& Knee = Rag[RagOfBone[Calf[S]]];
+		FRagPoint& Ankle = Rag[RagOfBone[FootBone[S]]];
+		const FVector Line = (Ankle.X - Hip.X).GetSafeNormal();
+		if (Line.IsNearlyZero()) continue;
+		const FVector Ahead = FVector::CrossProduct(Line, HipLine).GetSafeNormal() * RagKneeSign;
+		if (Ahead.IsNearlyZero()) continue;
+		const double Out = FVector::DotProduct(Knee.X - Hip.X, Ahead);
+		if (Out >= 1.0) continue;
+		const FVector Fix = Ahead * ((1.0 - Out) * 0.5);
+		Knee.X += Fix * 0.6;
+		Hip.X -= Fix * 0.2;
+		Ankle.X -= Fix * 0.2;
+	}
+	// The ground: each point kept its flesh's depth above it.
+	if (bRagGround)
+		for (FRagPoint& Pt : Rag)
+		{
+			const double Below = FVector::DotProduct(Pt.X - RagGroundAt, RagGroundN) - Pt.R;
+			Pt.bTouch = Below < 0.5;
+			if (Below < 0.0) Pt.X -= RagGroundN * Below;
+		}
+}
+
+void FTorqueAvatar::StepRagdoll(double Dt, TFunctionRef<bool(const FVector&, FVector&, FVector&)> Ground,
+	TFunctionRef<bool(const FVector&, const FVector&, FVector&, FVector&)> Wall)
+{
+	if (!bRagdoll || !Driver || Rag.Num() == 0) return;
+	RagFor += Dt;
+	if (!bRagStill)
+	{
+		// The ground under the pelvis this frame, as a plane under the whole body (kept from before
+		// when none's found).
+		FVector GAt, GN;
+		if (Ground(Rag[RagPelvis].X, GAt, GN) && GN.Z > 0.3)
+		{
+			RagGroundAt = GAt;
+			RagGroundN = GN.GetSafeNormal();
+			bRagGround = true;
+		}
+		const int32 ChestP = RagOfBone[Spine[2]];
+		const FVector PelvisWas = Rag[RagPelvis].X, ChestWas = Rag[ChestP].X;
+		const double H = 1.0 / 120.0;
+		const int32 Steps = FMath::Clamp(FMath::CeilToInt(Dt / H), 1, 8);
+		const FVector G(0.0, 0.0, -981.0 * H * H);
+		double Fastest = 0.0;
+		for (int32 Step = 0; Step < Steps; ++Step)
+		{
+			for (FRagPoint& Pt : Rag)
+			{
+				const FVector V = (Pt.X - Pt.Was) * 0.999;   // (a little air drag)
+				Pt.Was = Pt.X;
+				Pt.X += V + G;
+			}
+			for (int32 It = 0; It < 8; ++It) RagdollConstrain();
+			// Rubbing along the ground: leather and denim on tarmac (about 0.6 g on each point touching),
+			// and next to no bounce.
+			Fastest = 0.0;
+			for (FRagPoint& Pt : Rag)
+			{
+				FVector V = Pt.X - Pt.Was;
+				if (Pt.bTouch && bRagGround)
+				{
+					const double Vn = FVector::DotProduct(V, RagGroundN);
+					FVector Vt = V - RagGroundN * Vn;
+					const double Sp = Vt.Size(), Rub = 600.0 * H * H;
+					Vt = Sp > Rub ? Vt * ((Sp - Rub) / Sp) : FVector::ZeroVector;
+					V = Vt + RagGroundN * (Vn < 0.0 ? -Vn * 0.1 : Vn);
+					Pt.Was = Pt.X - V;
+				}
+				Fastest = FMath::Max(Fastest, V.Size() / H);
+			}
+		}
+		// Walls, cars and the like: the pelvis and chest stopped at what they ran into, the whole body
+		// with them, and its speed into it taken off.
+		auto Stop = [&](const FVector& From, int32 Pi) {
+			FVector HitAt, HitN;
+			const FVector To = Rag[Pi].X;
+			if ((To - From).SizeSquared() < 1.0 || !Wall(From, To, HitAt, HitN) || FMath::Abs(HitN.Z) > 0.7) return;
+			const double Into = FVector::DotProduct(To - HitAt, HitN) - Rag[Pi].R;
+			if (Into >= 0.0) return;
+			for (FRagPoint& Pt : Rag)
+			{
+				Pt.X -= HitN * Into;
+				FVector V = Pt.X - Pt.Was;
+				const double Vn = FVector::DotProduct(V, HitN);
+				if (Vn < 0.0) V -= HitN * (Vn * 1.15);
+				Pt.Was = Pt.X - V;
+			}
+		};
+		Stop(PelvisWas, RagPelvis);
+		Stop(ChestWas, ChestP);
+		// Something's gone wrong (a point off to nowhere): let go of it, the limp pose takes over.
+		for (const FRagPoint& Pt : Rag)
+			if (Pt.X.ContainsNaN() || (Pt.X - Rag[RagPelvis].X).SizeSquared() > 400.0 * 400.0)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("Torque: ragdoll: %s came apart after %.2f s; back to the plain fall"), *Name, RagFor);
+				StopRagdoll();
+				return;
+			}
+		// Lying still for a moment: it stops working it out (the pose stays).
+		if (Fastest < 12.0 && RagFor > 1.0)
+		{
+			RagStillFor += Dt;
+			if (RagStillFor > 0.6)
+			{
+				bRagStill = true;
+				const double Up0 = bRagGround ? FVector::DotProduct(Rag[RagPelvis].X - RagGroundAt, RagGroundN) : -1.0;
+				UE_LOG(LogTemp, Log, TEXT("Torque: ragdoll: %s lay still after %.1f s, %.1f m from where he came off, pelvis %.0f cm off the ground, head %.0f cm"),
+					*Name, RagFor, FVector::Dist2D(Rag[RagPelvis].X, RagStartAt) / 100.0, Up0,
+					bRagGround ? FVector::DotProduct(Rag[RagOfBone[Head]].X - RagGroundAt, RagGroundN) : -1.0);
+			}
+		}
+		else RagStillFor = 0.0;
+	}
+	RagdollPose();
+}
+
+// The body's bones from the points: the trunk, neck and head turned to their points (their side to
+// the hips' or shoulders' line), the limbs swung from their parents to theirs; then the joints laid
+// out down from the pelvis (so every bone keeps its length).
+void FTorqueAvatar::RagdollPose()
+{
+	using namespace TorqueAvatarMath;
+	const int32 N = Bones.Num();
+	const FTransform CT = Driver->GetComponentTransform();
+	auto C = [&](int32 Pi) { return CT.InverseTransformPosition(Rag[Pi].X); };
+	auto R0 = [&](int32 Pi) { return Rag[Pi].RestC; };
+	TArray<FQuat> D;
+	TArray<FVector> P;
+	TArray<bool> Set;
+	D.Init(FQuat::Identity, N);
+	P.SetNumZeroed(N);
+	Set.Init(false, N);
+	const int32 Hp0 = RagOfBone[Thigh[0]], Hp1 = RagOfBone[Thigh[1]];
+	const int32 Sh0 = RagOfBone[UpperArm[0]], Sh1 = RagOfBone[UpperArm[1]];
+	const int32 MidP = RagOfBone[Spine[1]], ChestP = RagOfBone[Spine[2]], NeckP = RagOfBone[Neck], HeadP = RagOfBone[Head];
+	auto Trunk = [&](int32 I, int32 From, int32 To, int32 SideA, int32 SideB) {
+		D[I] = Align(R0(To) - R0(From), R0(SideB) - R0(SideA), C(To) - C(From), C(SideB) - C(SideA));
+		Set[I] = true;
+	};
+	Trunk(Pelvis, RagPelvis, MidP, Hp0, Hp1);
+	Trunk(Spine[1], MidP, ChestP, Sh0, Sh1);
+	Trunk(Spine[2], ChestP, NeckP, Sh0, Sh1);
+	Trunk(Neck, NeckP, HeadP, Sh0, Sh1);
+	Trunk(Head, HeadP, RagCrown, Sh0, Sh1);
+	if (Spine[0] != INDEX_NONE && !Set[Spine[0]]) { D[Spine[0]] = FQuat::Slerp(D[Pelvis], D[Spine[1]], 0.5); Set[Spine[0]] = true; }
+	auto Swing = [&](int32 I, int32 From, int32 To) {
+		const int32 Par = Bones[I].Parent;
+		const FQuat PD = Par != INDEX_NONE ? D[Par] : FQuat::Identity;
+		D[I] = FQuat::FindBetweenVectors(PD.RotateVector(R0(To) - R0(From)), C(To) - C(From)) * PD;
+		Set[I] = true;
+	};
+	// (Parents first: the ref skeleton's order, which Bones keeps.)
+	for (int32 I = 0; I < N; ++I)
+	{
+		if (Set[I]) continue;
+		for (int32 S = 0; S < 2; ++S)
+		{
+			if (I == UpperArm[S]) Swing(I, RagOfBone[UpperArm[S]], RagOfBone[LowerArm[S]]);
+			else if (I == LowerArm[S]) Swing(I, RagOfBone[LowerArm[S]], RagOfBone[HandBone[S]]);
+			else if (I == HandBone[S]) Swing(I, RagOfBone[HandBone[S]], RagKnuckle[S]);
+			else if (I == Thigh[S]) Swing(I, RagOfBone[Thigh[S]], RagOfBone[Calf[S]]);
+			else if (I == Calf[S]) Swing(I, RagOfBone[Calf[S]], RagOfBone[FootBone[S]]);
+			else if (I == FootBone[S]) Swing(I, RagOfBone[FootBone[S]], RagToe[S]);
+		}
+		if (!Set[I] && Bones[I].Parent != INDEX_NONE) D[I] = D[Bones[I].Parent];   // fingers, and spine bones between
+	}
+	for (int32 I = 0; I < N; ++I)
+	{
+		const int32 Par = Bones[I].Parent;
+		P[I] = I == Pelvis ? C(RagPelvis) : Par != INDEX_NONE ? P[Par] + D[Par].RotateVector(Bones[I].Rest - Bones[Par].Rest) : Bones[I].Rest;
+	}
+	for (int32 I = 0; I < N; ++I)
+		Driver->SetBoneTransformByName(Bones[I].Name, FTransform(D[I] * Bones[I].RestQ, P[I]), EBoneSpaces::ComponentSpace);
+	PoseFace();
+	LastP = P;
+	LastD = D;
+	// The helmet and the eyes follow the head as when riding (HeadInParent).
+	const FTransform Rel = Driver->GetRelativeTransform();
+	const FQuat RelQ = Rel.GetRotation();
+	RideHead = Rel.TransformPosition(P[Head]);
+	RideHeadTurn = RelQ * D[Head] * RelQ.Inverse();
+	bRode = true;
+	HeadAtC = P[Head];
+	HeadTurnC = D[Head];
 }
