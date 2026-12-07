@@ -417,15 +417,25 @@ bool ATorqueRideWorld::PropModel(int32 Kind, int32 Variant, const FVector& Spot,
 	return true;
 }
 
-bool ATorqueRideWorld::RoadBack(const FVector& At, double Heading, FVector& OutPos, double& OutHeading, int32& Which)
+bool ATorqueRideWorld::RoadBack(const FVector& At, double Heading, double Was, FVector& OutPos, double& OutHeading, int32& Which)
 {
-	const ATorqueRideWorld* Ride = Current.Get();
+	ATorqueRideWorld* Ride = Current.Get();
 	if (!Ride || !Ride->Plan || !Ride->Plan->Ok) return false;
 	using TorqueWorld::RidePlan;
 	const RidePlan& P = *Ride->Plan;
 	RidePlan::NearOpts Opts;
 	RidePlan::NearHit Hit;
 	if (!P.NearestOf(At.X, At.Z, Opts, Hit) || Hit.Dist > 80.0 || Hit.Index < 0) return false;
+	// [respawn, beenster Dec 3: "placed facing the correct way for the route we have planned"] Fallen at a
+	// junction of the ride's road, nearer a side road's mouth than the ride's own middle: back on the
+	// ride's road all the same (the caller puts them on it facing on along the route).
+	if (Hit.Which != 0)
+	{
+		RidePlan::NearOpts MainOpts;
+		MainOpts.MainOnly = true;
+		RidePlan::NearHit Main;
+		if (P.NearestOf(At.X, At.Z, MainOpts, Main) && Main.Index >= 0 && Main.Dist <= Hit.Dist + 12.0) Hit = Main;
+	}
 	const std::vector<TorqueWorld::RoadPoint>& Pts = P.RoadOf(Hit.Which);
 	if (Pts.size() < 2) return false;
 	const size_t I = FMath::Min(size_t(Hit.Index), Pts.size() - 2);
@@ -434,12 +444,55 @@ bool ATorqueRideWorld::RoadBack(const FVector& At, double Heading, FVector& OutP
 	if (Len < 1e-3) return false;
 	Dx /= Len;
 	Dz /= Len;
-	// (the way along the road nearer the way the bike was going)
-	const double Fx = -FMath::Sin(Heading), Fz = -FMath::Cos(Heading);
+	// (the way along the road nearer the way the bike was going: as before, when nothing better is known;
+	// the way it was moving, as the sat nav saw it, rather than where a fall left it pointing)
+	const double Going = Ride->NavState.Prev.X < 1e11 ? Ride->NavState.Heading : Heading;
+	const double Fx = -FMath::Sin(Going), Fz = -FMath::Cos(Going);
 	if (Dx * Fx + Dz * Fz < 0.0)
 	{
 		Dx = -Dx;
 		Dz = -Dz;
+	}
+	if (Hit.Which != 0)
+	{
+		// Off the ride's road: facing the way back to it (or by the waypoint, or on from a ferry's landing)
+		// that leaves less to ride to the finish, of the two ways along this road; that way back becomes the
+		// sat nav's (the one it showed went on from the junction ahead, whichever way the fall faced them).
+		FRideNavState& S = Ride->NavState;
+		{
+			const auto WayFrom = [&](double H) -> std::shared_ptr<const TorqueWorld::RideDetour>
+			{
+				if (S.bFerryOver) return P.FerryOnward(Hit.Foot.X, Hit.Foot.Z, H);
+				if (S.bVia) return P.DetourVia(Hit.Foot.X, Hit.Foot.Z, H, Was, S.ViaX, S.ViaZ, S.ViaName);
+				return P.DetourFrom(Hit.Foot.X, Hit.Foot.Z, H, Was);
+			};
+			const auto LeftToRide = [&P](const std::shared_ptr<const TorqueWorld::RideDetour>& D)
+			{
+				return D ? D->Length + FMath::Max(P.FinishM - D->RejoinAlong, 0.0) : 1e18;
+			};
+			const double On = FMath::Atan2(-Dx, -Dz), Back = FMath::Atan2(Dx, Dz);
+			const std::shared_ptr<const TorqueWorld::RideDetour> WayOn = WayFrom(On), WayBack = WayFrom(Back);
+			const double LeftOn = LeftToRide(WayOn), LeftBack = LeftToRide(WayBack);
+			std::shared_ptr<const TorqueWorld::RideDetour> Took = WayOn;
+			if (LeftBack < LeftOn)
+			{
+				Dx = -Dx;
+				Dz = -Dz;
+				Took = WayBack;
+			}
+			if (Took)
+			{
+				S.Detour = Took;
+				S.bDetourVia = S.bVia && !S.bFerryOver;
+				S.Heading = FMath::Atan2(-Dx, -Dz);
+				S.Prev = FVector2D(Hit.Foot.X, Hit.Foot.Z);
+				S.LastTry = FPlatformTime::Seconds();
+				Ride->Guide = TorqueWorld::GuideOfDetour(P, *Took, Ride->Guide ? Ride->Guide->Version + 1 : 1);
+				OnRoamChanged.Broadcast();
+			}
+			UE_LOG(LogTemp, Log, TEXT("Torque respawn: on a side road, facing the way back to the route (%.2f km left that way, %.2f km the other)"),
+				FMath::Min(LeftOn, LeftBack) / 1000.0, FMath::Min(FMath::Max(LeftOn, LeftBack), 1e9) / 1000.0);
+		}
 	}
 	// (left of (dx, dz) with x east and z south is (dz, -dx)); a third of the way out from the middle
 	const double Aside = FMath::Min(1.5, Hit.Half * 0.35);

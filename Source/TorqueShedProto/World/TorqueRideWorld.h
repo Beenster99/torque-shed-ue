@@ -126,8 +126,11 @@ public:
 	// to the ride's road): the middle of the nearest road of any kind to At (the ride's frame, metres), a
 	// little to its left as the UK keeps, facing along it the way nearer Heading (sim: 0 faces -z, + left).
 	// Which is 0 for the ride's own road, a side road's number otherwise. False with no ride, or no road
-	// within 80 m.
-	static bool RoadBack(const FVector& At, double Heading, FVector& OutPos, double& OutHeading, int32& Which);
+	// within 80 m. [respawn, Dec 3] Facing the planned route: Which 0 (also at a junction, the ride's road
+	// within 12 m of the side road's middle) is put back along the ride's road by the caller; on a side road,
+	// along the sat nav's way back where it is shown, else the way along that leaves less to ride to the
+	// finish (that way back becomes the sat nav's). Was: the sat nav's last place along the ride's road.
+	static bool RoadBack(const FVector& At, double Heading, double Was, FVector& OutPos, double& OutHeading, int32& Which);
 	// The sat nav at a place (Unreal cm; RidePlan::NavAt) into the dash's nav fields; clears them with
 	// no ride. Was: the last call's place along the ride's road (keeps to it where the road passes itself).
 	static void NavFor(const FVector& At, FTorqueDash& Dash, double& Was);

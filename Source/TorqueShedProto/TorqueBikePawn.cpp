@@ -1222,13 +1222,15 @@ void ATorqueBikePawn::BackOnWheels()
 	const double Facing = (Fwd.x * Fwd.x + Fwd.z * Fwd.z) > 1e-6 ? std::atan2(-Fwd.x, -Fwd.z) : 0.0;
 	// [Ride UK] (beenster, build 142: off on a side road, it always put him back on the ride's road) On a
 	// real-world ride, back on the nearest road where he came off, whichever road that is, facing the
-	// way he was going along it.
+	// way he was going along it. [respawn, beenster Dec 3] Facing the planned route: on the ride's road (or
+	// fallen at one of its junctions) along it the way the ride goes; on another road the way the sat nav
+	// takes him back to it.
 	if (!bYard && !FPaths::IsRelative(RouteFile))
 	{
 		FVector Back;
 		double Heading = 0.0;
 		int32 Which = 0;
-		if (ATorqueRideWorld::RoadBack(FVector(P.x, P.y, P.z), Facing, Back, Heading, Which) && Which != 0)
+		if (ATorqueRideWorld::RoadBack(FVector(P.x, P.y, P.z), Facing, NavWas, Back, Heading, Which) && Which != 0)
 		{
 			PlaceOnGround(V3(Back.X, Back.Y + 0.3, Back.Z), Heading);
 			return;
