@@ -780,6 +780,12 @@ private:
 	FVector ThrowPelvis = FVector::ZeroVector, ThrowVel = FVector::ZeroVector;
 	FQuat ThrowRot0 = FQuat::Identity, ThrowLie = FQuat::Identity;
 	void ThrowRider(float Dt);
+	// [ragdoll] The bike's velocity the frame before (world cm/s): thrown off, the rider keeps going
+	// as he was when the bike stops dead against a wall. And the MetaHuman falling limp (FTorqueAvatar
+	// StartRagdoll) instead of the slide above, when there's one.
+	FVector RideVelWas = FVector::ZeroVector;
+	bool bRagdollThrow = false;
+	void StepRiderRagdoll(float Dt);
 
 	void BuildRider(UMaterialInterface* const* Mats);
 	bool BuildRiderRig();

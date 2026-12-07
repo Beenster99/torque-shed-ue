@@ -1309,6 +1309,9 @@ void ATorqueBikePawn::Remount()
 	if (!bThrown) return;
 	// Back on the bike.
 	bThrown = false;
+	bRagdollThrow = false;
+	RiderAvatar.StopRagdoll();
+	RideVelWas = FVector::ZeroVector;
 	RiderRoot->SetUsingAbsoluteLocation(false);
 	RiderRoot->SetUsingAbsoluteRotation(false);
 	RiderRoot->SetRelativeLocationAndRotation(FVector::ZeroVector, FQuat::Identity);
@@ -4302,7 +4305,8 @@ void ATorqueBikePawn::UpdateRiderAvatar()
 			T.LeverLine[S] = LeverC->GetStaticMesh()->GetBoundingBox().TransformBy(InPawn).GetCenter() - R.Grip[S];
 		}
 	}
-	RiderAvatar.PoseRiding(T);
+	if (bRagdollThrow && RiderAvatar.IsRagdoll()) StepRiderRagdoll(GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.0f);
+	else RiderAvatar.PoseRiding(T);
 	// The helmet on its head, and the eyes (first person) in the helmet.
 	FVector At;
 	FQuat Turn;
@@ -4311,6 +4315,33 @@ void ATorqueBikePawn::UpdateRiderAvatar()
 		if (RiderHelmet) RiderHelmet->SetRelativeTransform(RiderRig.HelmetOnHead() * FTransform(Turn, At));
 		HeadLocal = At + Turn.RotateVector(RiderRig.HelmetCentreOnHead());
 	}
+}
+
+// [ragdoll] One frame of the thrown rider's fall: the ground under him (the land or road, as the
+// wheels find it), and what he runs into on the way (anything solid but the land, the road and this bike).
+void ATorqueBikePawn::StepRiderRagdoll(float Dt)
+{
+	UWorld* World = GetWorld();
+	if (!World) return;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(TorqueRagdoll), true, this);
+	RiderAvatar.StepRagdoll(Dt,
+		[World, &Params](const FVector& At, FVector& Point, FVector& Normal) {
+			FHitResult Hit;
+			if (!GroundTrace(World, At + FVector(0.0, 0.0, 150.0), At - FVector(0.0, 0.0, 400.0), Params, Hit)) return false;
+			Point = Hit.ImpactPoint;
+			Normal = Hit.ImpactNormal;
+			return true;
+		},
+		[World, &Params](const FVector& From, const FVector& To, FVector& Point, FVector& Normal) {
+			FHitResult Hit;
+			if (!World->LineTraceSingleByChannel(Hit, From, To, ECC_Visibility, Params)) return false;
+			const AActor* A = Hit.GetActor();
+			if (A && (A->ActorHasTag(TEXT("Land")) || A->ActorHasTag(TEXT("Road")))) return false;
+			if (Hit.GetComponent() && Hit.GetComponent()->ComponentHasTag(TEXT("Road"))) return false;
+			Point = Hit.ImpactPoint;
+			Normal = Hit.ImpactNormal;
+			return true;
+		});
 }
 
 void ATorqueBikePawn::ShowRider(bool bShow)
@@ -4354,6 +4385,7 @@ void ATorqueBikePawn::ThrowRider(float Dt)
 {
 	if (!RiderRig.IsValid()) return;
 	const FVector Pelvis0 = RiderRig.PelvisRest();
+	const FVector VelNow = DirToUE(Sim->LinearVelocity) * 100.0;
 	if (Sim->IsCrashed && !bThrown)
 	{
 		// Let go of the bike where it is now, moving as it was, with a little hop up off the seat.
@@ -4362,7 +4394,28 @@ void ATorqueBikePawn::ThrowRider(float Dt)
 		const FTransform At = RiderRoot->GetComponentTransform();
 		ThrowRot0 = At.GetRotation();
 		ThrowPelvis = At.TransformPosition(Pelvis0);
-		ThrowVel = DirToUE(Sim->LinearVelocity) * 100.0 + FVector(0.0, 0.0, 150.0);
+		// (As the bike was going the frame before: into a wall, the bike stops and he goes on.)
+		const FVector Going = RideVelWas.SizeSquared() > VelNow.SizeSquared() ? RideVelWas : VelNow;
+		ThrowVel = Going + FVector(0.0, 0.0, 150.0);
+		// [ragdoll] The MetaHuman goes limp: over the bars, tumbling head first, when the bike lost a lot
+		// of speed at once (a wall, a car); slid out, rolling the way the bike fell.
+		bRagdollThrow = false;
+		if (RiderAvatar.IsValid())
+		{
+			FVector Ahead(Going.X, Going.Y, 0.0);
+			const double Sp = Ahead.Size();
+			Ahead = Sp > 50.0 ? Ahead / Sp : ThrowRot0.GetForwardVector().GetSafeNormal2D();
+			const double Over = FMath::Clamp((Going - VelNow).Size() / 800.0, 0.0, 1.0);
+			const double Pace = FMath::Clamp(Sp / 1000.0, 0.15, 1.0);
+			const double RollSide = BodyLean >= 0.0 ? 1.0 : -1.0;   // (+ right)
+			// (A turn about cross(up, ahead) pitches the head forward; about -ahead, rolls it right.)
+			const FVector Spin = FVector::CrossProduct(FVector::UpVector, Ahead) * (FMath::Lerp(0.6, 4.0, Over) * Pace * FMath::FRandRange(0.8, 1.2))
+				- Ahead * (RollSide * (1.0 - Over) * 2.2 * Pace * FMath::FRandRange(0.7, 1.3));
+			const FVector Hop(0.0, 0.0, 120.0 + 220.0 * Over * Pace);
+			bRagdollThrow = RiderAvatar.StartRagdoll(Going + Hop, Spin);
+			UE_LOG(LogTemp, Log, TEXT("Torque: thrown off at %.0f mph (the bike now %.0f mph): %s, over the bars %.2f"),
+				Sp / 44.704, VelNow.Size2D() / 44.704, bRagdollThrow ? TEXT("ragdoll") : TEXT("the plain slide"), Over);
+		}
 		// He comes to rest on his back, feet the way he was going (or the way the bike faced, slow).
 		FVector Dir(ThrowVel.X, ThrowVel.Y, 0.0);
 		if (Dir.SizeSquared() < 200.0 * 200.0) Dir = ThrowRot0.GetForwardVector() * FVector(1.0, 1.0, 0.0);
@@ -4372,9 +4425,29 @@ void ATorqueBikePawn::ThrowRider(float Dt)
 		RiderRoot->SetUsingAbsoluteLocation(true);
 		RiderRoot->SetUsingAbsoluteRotation(true);
 	}
-	if (!bThrown) return;
+	if (!bThrown)
+	{
+		RideVelWas = VelNow;
+		return;
+	}
 
 	ThrownFor += Dt;
+	if (bRagdollThrow && RiderAvatar.IsRagdoll())
+	{
+		// The rider's root kept over the body as it goes (upright, facing as he was), so it's drawn
+		// and followed (the drive-by, the helmet) where it lies; the body itself is worked out in the world.
+		const FQuat Facing = FRotator(0.0, ThrowRot0.Rotator().Yaw, 0.0).Quaternion();
+		RiderRoot->SetWorldLocationAndRotation(RiderAvatar.RagdollPelvis() - Facing.RotateVector(Pelvis0), Facing);
+		return;
+	}
+	if (bRagdollThrow)
+	{
+		// (It came apart: carried on as the plain slide from where the body is.)
+		bRagdollThrow = false;
+		ThrowRot0 = RiderRoot->GetComponentQuat();
+		ThrowPelvis = RiderRoot->GetComponentTransform().TransformPosition(Pelvis0);
+		ThrowVel = FVector::ZeroVector;
+	}
 	const double Step = FMath::Min((double)Dt, 0.05);
 	ThrowVel.Z -= 981.0 * Step;
 	ThrowPelvis += ThrowVel * Step;
