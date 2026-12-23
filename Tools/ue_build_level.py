@@ -792,6 +792,12 @@ def shore_ground(g, tex, roles, land, shore, rock_l, gravel_l, peat_l):
     return land, shore_wet
 
 
+# The grass's grade, one for the land and for the road's own verge band over the tarmac's edge
+# (ue_build_rideuk.py road_material_scanned), which must match it or a stripe shows along every road.
+LAND_PUSH = 1.4          # colour away from its own grey (1.6 until 179: orange and red patches in sunny fields)
+LAND_BLUE_LEAST = 0.24   # blue, never less than this share of the green
+
+
 def land_material_scanned(tex, roles, shore=None):
     """Moorland from scanned surfaces: grass and moor grass in big patches, peat in hollows, rock on
     slopes steeper than about 35 degrees, gravel on the verge, all tinted by the map's cover colour so
@@ -821,8 +827,8 @@ def land_material_scanned(tex, roles, shore=None):
         peat = g.layer(tex["peat"], roles["peat"]["tile_m"])
         dull = g.node(unreal.MaterialExpressionDesaturation, -600)   # Fraction is an input pin, not a property
         g.link(peat[0], dull)
-        g.link(g.const(0.7), dull, "Fraction")
-        peat[0] = g.op(unreal.MaterialExpressionMultiply, dull, g.const((0.55, 0.5, 0.45)))
+        g.link(g.const(0.85), dull, "Fraction")   # (0.7 until 179: still red-brown blots on green fields)
+        peat[0] = g.op(unreal.MaterialExpressionMultiply, dull, g.const((0.52, 0.5, 0.45)))
         peat_l = list(peat)
         peat_mask = g.op(unreal.MaterialExpressionMultiply, g.mask_noise(0.0011, -6.0, 0.9),
                          g.op(unreal.MaterialExpressionOneMinus, calm))
@@ -851,7 +857,7 @@ def land_material_scanned(tex, roles, shore=None):
     grey = g.node(unreal.MaterialExpressionDesaturation, -600)   # Fraction is an input pin, not a property
     g.link(land[0], grey)
     g.link(g.const(1.0), grey, "Fraction")
-    land[0] = g.lerp(grey, land[0], g.const(1.6))
+    land[0] = g.lerp(grey, land[0], g.const(LAND_PUSH))
     # Big, slow variation in brightness, so the hillside isn't one even colour from afar.
     land[0] = g.op(unreal.MaterialExpressionMultiply, land[0], noise(g.m, 0.0003, 0.9, 1.07, -1200, g.y + 200))
     # Far away, the scanned textures shrink into a busy mottle (contour-like bands of moor and peat);
@@ -883,7 +889,7 @@ def land_material_scanned(tex, roles, shore=None):
     blue = g.op(unreal.MaterialExpressionMin, chan(land[0], "B"), g.op(unreal.MaterialExpressionMultiply, chan(land[0], "G"), const_b=0.4))
     # (and never under a quarter: the livelier greens above push the blue of any grass below nothing, and with
     # none at all sunny fields came out acid yellow-green, screen blue 0.02 of green on build 177)
-    blue = g.op(unreal.MaterialExpressionMax, blue, g.op(unreal.MaterialExpressionMultiply, chan(land[0], "G"), const_b=0.24))
+    blue = g.op(unreal.MaterialExpressionMax, blue, g.op(unreal.MaterialExpressionMultiply, chan(land[0], "G"), const_b=LAND_BLUE_LEAST))
     land[0] = g.op(unreal.MaterialExpressionAppendVector, rg, blue)
     shore_wet = None
     if shore is not None:
@@ -2160,7 +2166,7 @@ def grade_green(g, base, value=0.65, sat=1.25, blue=0.4):
     g.link(base, gg)
     cap = g.op(unreal.MaterialExpressionMin, bb, g.op(unreal.MaterialExpressionMultiply, gg, const_b=blue))
     # (never under a quarter of the green: no blue at all reads as acid yellow-green in the sun)
-    cap = g.op(unreal.MaterialExpressionMax, cap, g.op(unreal.MaterialExpressionMultiply, gg, const_b=0.24))
+    cap = g.op(unreal.MaterialExpressionMax, cap, g.op(unreal.MaterialExpressionMultiply, gg, const_b=LAND_BLUE_LEAST))
     return g.op(unreal.MaterialExpressionAppendVector, rg, cap)
 
 
