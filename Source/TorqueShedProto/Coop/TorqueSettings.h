@@ -140,6 +140,8 @@ struct FTorqueSettings
 	void Save();
 	// Puts the graphics and sound settings on the game (call after changing them).
 	void Apply(UWorld* World) const;
+	// [perf] How finely Lumen lights each level, by the preset (each level's post-process volume).
+	static void ApplyLumen(UWorld* World);
 	// The cameras' field of view for one the game set at Base degrees (the walker's 80 is the setting).
 	float FovFor(float Base) const { return FMath::Clamp(Base + (Fov - 80.0f), 40.0f, 140.0f); }
 	// Avatar shadows off: everyone on foot (and what they carry) stops casting shadows; on, back as they were.

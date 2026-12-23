@@ -47,7 +47,62 @@ void SetCVarDefault(const TCHAR* Name, bool bChange, const FString& Value)
 	if (bChange) V->Set(*Value, ECVF_SetByGameSetting);
 	else if (V->GetString() != *Was) V->Set(**Was, ECVF_SetByGameSetting);
 }
+
+// Test overrides for the A/B run (TorqueRideWorld's steps); -1 is the preset's.
+void LumenAgain(IConsoleVariable*)
+{
+	if (!GEngine) return;
+	for (const FWorldContext& Context : GEngine->GetWorldContexts())
+		if (UWorld* W = Context.World(); W && W->IsGameWorld()) FTorqueSettings::ApplyLumen(W);
+}
+TAutoConsoleVariable<float> CVarLumenQuality(TEXT("torque.LumenQuality"), -1.0f,
+	TEXT("Lumen's gather, scene lighting, scene detail and reflection quality in this level (-1: the preset's; 1 is Unreal's own, 2 what the ride's level was built with)."),
+	FConsoleVariableDelegate::CreateStatic(&LumenAgain));
+TAutoConsoleVariable<int32> CVarLumenHits(TEXT("torque.LumenHitLighting"), -1,
+	TEXT("Lumen's reflections light what they hit in full (1) or read its surface cache (0; cheaper, but the ride's ground and buildings have none); -1: the level's."),
+	FConsoleVariableDelegate::CreateStatic(&LumenAgain));
 } // namespace
+
+void FTorqueSettings::ApplyLumen(UWorld* World)
+{
+	// The levels' post-process volumes were built asking for twice Unreal's own Lumen quality (the shed four
+	// times), and a volume outranks the preset: every preset paid for it, on every ride. Cinematic keeps what
+	// the level was built with; a ride at Epic and below takes Unreal's own quality for the preset; the shed
+	// keeps its finer light at Epic. Only ever turned down from the level's own.
+	// (The volumes also ask for hit lighting in reflections, which outranks r.Lumen.HardwareRayTracing.
+	// LightingMode. That stays: the ride's ground and buildings are made as you go and have no surface cache,
+	// so without it chrome and wet roads would mirror them black.)
+	if (!World) return;
+	struct FOwn { float Gather, Lighting, Detail, Reflection; ELumenRayLightingModeOverride Hits; bool bHits; };
+	static TMap<TWeakObjectPtr<APostProcessVolume>, FOwn> Built;
+	const Scalability::FQualityLevels Q = Scalability::GetQualityLevels();
+	const bool bShed = World->GetMapName().Contains(TEXT("Shed"));
+	float Most = Q.GlobalIlluminationQuality >= 4 ? 100.0f : bShed ? (Q.GlobalIlluminationQuality == 3 ? 100.0f : 2.0f) : 1.0f;
+	const float Asked = CVarLumenQuality.GetValueOnGameThread();
+	const int32 Hits = CVarLumenHits.GetValueOnGameThread();
+	for (TActorIterator<APostProcessVolume> It(World); It; ++It)
+	{
+		FPostProcessSettings& P = It->Settings;
+		const FOwn* Found = Built.Find(*It);
+		const FOwn Own = Found ? *Found : Built.Add(*It, FOwn{P.bOverride_LumenFinalGatherQuality ? P.LumenFinalGatherQuality : 1.0f,
+			P.bOverride_LumenSceneLightingQuality ? P.LumenSceneLightingQuality : 1.0f, P.bOverride_LumenSceneDetail ? P.LumenSceneDetail : 1.0f,
+			P.bOverride_LumenReflectionQuality ? P.LumenReflectionQuality : 1.0f, P.LumenRayLightingMode, P.bOverride_LumenRayLightingMode != 0});
+		const auto Take = [Most, Asked](float Level) { return Asked > 0.0f ? FMath::Clamp(Asked, 0.25f, 4.0f) : FMath::Min(Level, Most); };
+		P.bOverride_LumenFinalGatherQuality = true;
+		P.bOverride_LumenSceneLightingQuality = true;
+		P.bOverride_LumenSceneDetail = true;
+		P.bOverride_LumenReflectionQuality = true;
+		P.LumenFinalGatherQuality = Take(Own.Gather);
+		P.LumenSceneLightingQuality = Take(Own.Lighting);
+		P.LumenSceneDetail = Take(Own.Detail);
+		P.LumenReflectionQuality = Take(Own.Reflection);
+		P.bOverride_LumenRayLightingMode = (Hits >= 0 || Own.bHits) ? 1 : 0;
+		P.LumenRayLightingMode = Hits < 0 ? Own.Hits : Hits > 0 ? ELumenRayLightingModeOverride::HitLightingForReflections : ELumenRayLightingModeOverride::SurfaceCache;
+		UE_LOG(LogTemp, Display, TEXT("Torque graphics: Lumen quality in %s: gather %.1f (built %.1f), scene lighting %.1f (%.1f), detail %.1f (%.1f), reflections %.1f (%.1f), hit lighting %d"),
+			*World->GetMapName(), P.LumenFinalGatherQuality, Own.Gather, P.LumenSceneLightingQuality, Own.Lighting, P.LumenSceneDetail, Own.Detail,
+			P.LumenReflectionQuality, Own.Reflection, P.bOverride_LumenRayLightingMode ? (int32)P.LumenRayLightingMode : -1);
+	}
+}
 
 FTorqueSettings& FTorqueSettings::Get()
 {
@@ -443,7 +498,7 @@ void FTorqueSettings::Apply(UWorld* World) const
 	const bool bDlss = Upscaler == 1 && HasDlss();
 	// [perf, build 150] Lighting. Until 150 the project fixed Lumen's hardware ray tracing at hit lighting
 	// (the dearest kind) for every preset. Now: hit lighting only at Cinematic reflections, Lumen's surface
-	// cache below that; and with the Performance preset no Lumen at all: the sky light's distance-field
+	// cache below that (where a level's volume doesn't ask for its own: ApplyLumen); and with the Performance preset no Lumen at all: the sky light's distance-field
 	// shadows and AO, and screen-space reflections. (Set as code sets them: the project's renderer
 	// settings outrank a game setting.)
 	{
@@ -524,6 +579,7 @@ void FTorqueSettings::Apply(UWorld* World) const
 			P.bOverride_VignetteIntensity = true;
 			P.VignetteIntensity = FMath::Clamp(Times(Own.VignetteOwn, Vignette, 0.8f), 0.0f, 1.0f);
 		}
+		ApplyLumen(World);
 		FAudioDeviceHandle Audio = World->GetAudioDevice();
 		if (Audio.IsValid()) Audio->SetTransientPrimaryVolume(FMath::Clamp(Master, 0.0f, 1.0f));
 		// People on foot casting shadows (and the ones who come later: ATorquePlayerController checks).

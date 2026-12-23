@@ -1594,6 +1594,9 @@ const FABStep ABSteps[] = {
 	{TEXT("no volumetric fog"), TEXT("r.VolumetricFog=0"), 0},
 	{TEXT("no Lumen"), TEXT("r.DynamicGlobalIlluminationMethod=0;r.ReflectionMethod=2"), 0},
 	{TEXT("Lumen without hardware ray tracing"), TEXT("r.Lumen.HardwareRayTracing=0"), 0},
+	{TEXT("Lumen at the level's own double quality (as until 179)"), TEXT("torque.LumenQuality=2"), 0},
+	{TEXT("reflections from Lumen's surface cache"), TEXT("torque.LumenHitLighting=0"), 0},
+	{TEXT("reflections see 150 m, not 300"), TEXT("r.RayTracing.Culling.Radius=15000"), 0},
 	{TEXT("no Nanite"), TEXT("r.Nanite=0"), 0},
 	{TEXT("FXAA instead of TSR/TAA"), TEXT("r.AntiAliasingMethod=1"), 0},
 	{TEXT("as set again"), TEXT(""), 0},
@@ -1688,7 +1691,7 @@ void ATorqueRideWorld::TickAB(float DeltaSeconds)
 {
 	// -TorqueRideAB=1 (and -TorqueRideABAfter=<s>, 12 by default: the squares round the rider made
 	// first). Best parked or standing still, so each step sees the same view. Each step: 2 s to settle,
-	// 5 s measured (-TorqueRideABSecs=), about 130 s for all 18 (build 152). Its console variables are set as the console sets them, and put back after.
+	// 5 s measured (-TorqueRideABSecs=), about 160 s for all 23. Its console variables are set as the console sets them, and put back after.
 	static const int32 ABMode = []() { int32 On = 0; FParse::Value(FCommandLine::Get(), TEXT("TorqueRideAB="), On); return On; }();
 	const bool bAB = ABMode != 0;
 	const bool bSeasons = ABMode == 2;
