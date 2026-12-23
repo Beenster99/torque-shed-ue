@@ -43,7 +43,11 @@ public:
 	// A tile Mapterhorn had none of is asked for again once its .none file is this old (days).
 	static constexpr int NoneDays = 30;
 	// Decoded tiles kept in memory (a 512 px tile is 768 KB).
+#if defined(TORQUE_HEIGHT_MEMORY)
+	static constexpr int Memory = TORQUE_HEIGHT_MEMORY;   // (the cloud checker's, which reads a whole town at once)
+#else
 	static constexpr int Memory = 160;
+#endif
 	// Ground at or under this (m) is sea; a tile with fewer sea pixels than SeaMin (of 512 x 512)
 	// has a pond, not sea; the sea's floor slopes from the shore down to SeaDepth.
 	static constexpr double SeaAbs = 0.4;

@@ -202,7 +202,7 @@ target_sources(world_ride PRIVATE ${WORLD}/WorldRideForecourtKit.cpp ${WORLD}/Wo
 target_sources(world_ride PRIVATE rules_dump.cpp)   # [road rulebook stage 2]
 target_sources(world_ride PRIVATE traffic_ride.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../Source/TorqueShedProto/Traffic/BikerBrain.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../Source/TorqueShedProto/Traffic/TrafficCore.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../Source/TorqueShedProto/Traffic/TrafficRoads.cpp)   # [AI traffic]
 target_include_directories(world_ride PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../Source/TorqueShedProto/Traffic)
-  target_compile_definitions(world_ride PRIVATE TORQUE_SIMTEST="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_compile_definitions(world_ride PRIVATE TORQUE_HEIGHT_MEMORY=1200 TORQUE_SIMTEST="${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(world_ride PRIVATE Threads::Threads)
   target_compile_options(world_ride PRIVATE -Wall -Wextra -Wshadow -Werror=shadow -Wconversion -Wno-sign-conversion)
 endif()

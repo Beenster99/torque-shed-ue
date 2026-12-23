@@ -838,7 +838,13 @@ void RidePlan::WeldPiece(int Which, RideMesh& M) const
 						if (S.S > 0.0)
 						{
 							double Hs = 0.0;
-							if (OwnHeight(Id, C.X, C.Z, C.Y, Hs)) Y += S.S * (S.H - Hs);
+							if (OwnHeight(Id, C.X, C.Z, C.Y, Hs))
+							{
+								// (tarmac on the surface itself, but a hair over it for a decal in its colour: a sheet lying over itself, or
+								// standing in a wall between its own points, comes down flat; a line a little over it, a kerb as high as it is)
+								const double Lift = Look == ELook::Base ? std::clamp(C.Y - Hs, 0.0, 0.008) : Look == ELook::Line ? std::clamp(C.Y - Hs, 0.003, 0.03) : C.Y - Hs;
+								Y += S.S * (S.H + Lift - C.Y);
+							}
 							else Y += S.S * S.D;
 							if (Look != ELook::Other && Nr[1] > 0.7)
 							{

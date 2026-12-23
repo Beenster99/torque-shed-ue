@@ -1494,8 +1494,15 @@ void RidePlan::LaySides(const std::vector<int>& Path)
 	if (!NodeLevelOld && Land)
 	{
 		std::vector<double> Ground(G.Nodes.size()), Lv(G.Nodes.size());
+		// ([junctions, opus56] by 1 km square, not in the map's order: that went back and forth over the ride's whole area,
+		// and each height tile was decoded again and again, most of a minute of a town ride's making)
+		std::vector<std::pair<long long, size_t>> ByPlace(G.Nodes.size());
 		for (size_t Nd = 0; Nd < G.Nodes.size(); ++Nd)
+			ByPlace[Nd] = {static_cast<long long>(std::floor(G.Nodes[Nd].X / 1000.0)) * 100003LL + static_cast<long long>(std::floor(G.Nodes[Nd].Z / 1000.0)), Nd};
+		std::sort(ByPlace.begin(), ByPlace.end());
+		for (const std::pair<long long, size_t>& Pl : ByPlace)
 		{
+			const size_t Nd = Pl.second;
 			const double Y = Land->Height(G.Nodes[Nd].X, G.Nodes[Nd].Z);
 			Ground[Nd] = Lv[Nd] = std::isnan(Y) ? std::nan("") : std::fmax(Y, 0.0);
 		}
