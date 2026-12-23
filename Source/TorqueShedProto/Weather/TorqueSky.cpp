@@ -253,7 +253,7 @@ void ATorqueSky::Apply(const TorqueWeather::State& Weather, double SunElevation,
 		if (Sun) { SunLux = Sun->Intensity; SunAngle = Sun->LightSourceAngle; SunColour = Sun->LightColor; }
 		if (Sky) SkyIntensity = Sky->Intensity;
 		if (Fog) { FogDensity = Fog->FogDensity; FogInscatter = Fog->FogInscatteringLuminance; FogSunInscatter = Fog->DirectionalInscatteringLuminance; }
-		if (Atmo) { Mie = Atmo->MieScatteringScale; Rayleigh = Atmo->RayleighScatteringScale; }
+		if (Atmo) { Mie = Atmo->MieScatteringScale; Rayleigh = Atmo->RayleighScatteringScale; RayleighColour = Atmo->RayleighScattering; Ozone = Atmo->OtherAbsorptionScale; }
 		if (Ppv) { ExposureBias = Ppv->Settings.AutoExposureBias; ExposureMin = Ppv->Settings.AutoExposureMinBrightness; ExposureMax = Ppv->Settings.AutoExposureMaxBrightness; }
 		// A level's own trim on that exposure, kept as data so it can be tuned without a rebuild:
 		// Data/<map>/look.json {"exposure_bias": stops}, or -TorqueExposure=stops on the command line
@@ -361,7 +361,7 @@ void ATorqueSky::Apply(const TorqueWeather::State& Weather, double SunElevation,
 		Ppv->Settings.bOverride_LocalExposureShadowContrastScale = true;
 		Ppv->Settings.bOverride_LocalExposureHighlightContrastScale = true;
 		Ppv->Settings.LocalExposureShadowContrastScale = (float)FMath::Clamp(Looks.LocalShadowContrast, 0.0, 1.0);
-		Ppv->Settings.LocalExposureHighlightContrastScale = (float)FMath::Clamp(Looks.LocalHighlightContrast, 0.0, 1.0);
+		Ppv->Settings.LocalExposureHighlightContrastScale = (float)FMath::Clamp(S.HighlightContrast, 0.0, 1.0);
 		// [lighting pass, build 170] A steadier camera (beenster on 169: "the colour and brightness of the scene
 		// seems to fade and change quite quickly"): it adapts in a few seconds, not one (sky_looks.json).
 		Ppv->Settings.bOverride_AutoExposureSpeedUp = true;
@@ -385,6 +385,16 @@ void ATorqueSky::Apply(const TorqueWeather::State& Weather, double SunElevation,
 		// it faked once a real deck is drawn overhead. Clear air far off crisper, damp air hazier.
 		Atmo->SetMieScatteringScale(Mie * (float)S.MieScale);
 		Atmo->SetRayleighScatteringScale(Rayleigh * (float)S.RayleighScale);
+		// [grey days] the scattering's own colour towards a grey as bright, and the ozone thinned (in small
+		// steps: each change makes the sky's tables again).
+		const float Grey = (float)FMath::Clamp(S.AirGrey, 0.0, 1.0);
+		if (FMath::Abs(Grey - AppliedAirGrey) > 0.004f || (Grey == 0.0f && AppliedAirGrey != 0.0f))
+		{
+			AppliedAirGrey = Grey;
+			const float Lum = RayleighColour.GetLuminance();
+			Atmo->SetRayleighScattering(FMath::Lerp(RayleighColour, FLinearColor(Lum, Lum, Lum, RayleighColour.A), Grey));
+			Atmo->SetOtherAbsorptionScale(Ozone * (float)S.OzoneScale);
+		}
 	}
 	// The clouds (stage 2): the drawn layer's base and depth, above the level's planet surface.
 	if (Cloud && In.bClouds)

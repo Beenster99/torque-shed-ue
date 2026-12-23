@@ -75,7 +75,9 @@ private:
 	TWeakObjectPtr<class APostProcessVolume> PpvPtr;
 	UPROPERTY(Transient) TObjectPtr<UMaterialParameterCollection> SkyMpc;
 	UPROPERTY(Transient) TObjectPtr<UMaterialParameterCollection> WeatherMpc;
-	float SunLux = 0.f, SunAngle = 0.f, SkyIntensity = 1.f, FogDensity = 0.f, Mie = 0.f, Rayleigh = 0.f;
+	float SunLux = 0.f, SunAngle = 0.f, SkyIntensity = 1.f, FogDensity = 0.f, Mie = 0.f, Rayleigh = 0.f, Ozone = 0.f;
+	FLinearColor RayleighColour = FLinearColor::Black;   // [grey days]
+	float AppliedAirGrey = 0.f;
 	FLinearColor FogInscatter = FLinearColor::Black, FogSunInscatter = FLinearColor::Black;
 	float ExposureBias = 0.f, ExposureMin = 0.f, ExposureMax = 0.f;
 	float AppliedShadowStrength = -1.0f, AppliedBottomKm = -1.0f, AppliedHeightKm = -1.0f;

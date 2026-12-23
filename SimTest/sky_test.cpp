@@ -192,6 +192,10 @@ int main()
 		Check(Near(B.FogLight, 1.0, 1e-9) && Near(B.LeafGlow, 1.0, 1e-9), "  a sunny sky keeps the level's haze glow and leaf glow");
 		Check(Dull.FogLight < 0.8 && Dull.FogLight > 0.5 && Wet.FogLight <= Dull.FogLight, "  under a dull sky the haze glows less (gently), a wet one a little less again");
 		Check(Dull.LeafGlow < 0.6, "  and the leaves glow less");
+		// [grey days] grey light and a sky that keeps its cloud under a dull sky; a sunny one as it was
+		std::printf("  air towards grey: sunny %.2f, overcast %.2f, wet %.2f; ozone %.2f, %.2f; highlights %.2f, %.2f\n", B.AirGrey, Dull.AirGrey, Wet.AirGrey, B.OzoneScale, Dull.OzoneScale, B.HighlightContrast, Dull.HighlightContrast);
+		Check(Near(B.AirGrey, 0.0, 1e-9) && Near(B.OzoneScale, 1.0, 1e-9) && Near(B.HighlightContrast, L.LocalHighlightContrast, 1e-9), "  a sunny sky keeps its blue air and its highlights");
+		Check(Dull.AirGrey > 0.7 && Wet.AirGrey > 0.7 && Dull.OzoneScale < 0.3 && Dull.HighlightContrast < 0.62, "  a dull sky's light is grey and its bright cloud held in");
 	}
 
 	std::printf("\nThe cloud drawn (stage 2)\n");

@@ -92,6 +92,8 @@
   "exposure_follow_most": 1.5,
   "local_shadow_contrast": 0.7,
   "local_highlight_contrast": 0.75,
+  "_grey_days": "local_highlight_dull: the highlights' contrast under a dull sky by day (178: the grey sky burnt out to flat white at 0.75). In air, dull_grey_air: how far the air's blue scattering goes to grey under a dull sky, dull_ozone_gone: how much of the ozone goes (178: grey tarmac came out blue-violet under overcast). 0 and 0 = the old air.",
+  "local_highlight_dull": 0.55,
   "_steady": "[lighting pass, build 170] beenster on 169: 'the colour and brightness of the scene seems to fade and change quite quickly'. exposure_speed_up/down: stops a second the camera adapts (the level's 2 and 1.5 pumped riding in and out of cloud shadow). The weather's light where you ride is also eased over torque.RideLightEaseS seconds (40; 0 = old).",
   "exposure_speed_up": 0.8,
   "exposure_speed_down": 0.6
@@ -125,6 +127,8 @@
   "dull_rayleigh": 0.08,
   "dull_mie_clouds": 6.0,
   "dull_rayleigh_clouds": 0.06,
+  "dull_grey_air": 0.85,
+  "dull_ozone_gone": 0.9,
   "fog_dull": 2.0,
   "fog_wet": 3.0,
   "fog_night_glow": 0.006,
