@@ -426,6 +426,14 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 					for (int I = I0; I <= I1; ++I)
 						if (Has[size_t(J) * N + size_t(I)] == 0 && ToTri(X0 + I * WeldStep, Z0 + J * WeldStep, *B) < 0.36) Has[size_t(J) * N + size_t(I)] = 1;
 			}
+		// (not where another road's pavement lies: a lane running into a street beside it, its last metres on the kerb)
+		for (const std::shared_ptr<const WeldRaw>& R : Out.Round)
+			for (const std::array<float, 2>& Pv : R->Paved)
+			{
+				const int Ci = int(std::lround((double(Pv[0]) - X0) / WeldStep)), Cj = int(std::lround((double(Pv[1]) - Z0) / WeldStep));
+				for (int J = std::max(0, Cj - 3); J <= std::min(N - 1, Cj + 3); ++J)
+					for (int I = std::max(0, Ci - 3); I <= std::min(N - 1, Ci + 3); ++I) Has[size_t(J) * N + size_t(I)] = 1;
+			}
 		for (int W : Roads)
 		{
 			const std::vector<RoadPoint>& Pts = RoadOf(W);
@@ -947,7 +955,8 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 						Comp.push_back(int(C));
 					}
 				}
-				if (!Good || Most > Far) continue;
+				// (nor one a few centimetres deep: its squares would only show through the pavement beside it)
+				if (!Good || Most > Far || Most < Radius + 0.12) continue;
 				for (int Cm : Comp)
 				{
 					Filled[size_t(Cm)] = 1;
@@ -986,13 +995,16 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 			std::vector<int> Comp{int(Start)};
 			Seen[Start] = 1;
 			bool Good = true;
+			double Deep = 0.0;
 			for (size_t K = 0; K < Comp.size(); ++K)
 			{
 				const int I = Comp[K] % N, J = Comp[K] / N;
+				Deep = std::fmax(Deep, double(Off[size_t(Comp[K])]));
 				if (I < 2 || J < 2 || I >= N - 2 || J >= N - 2 || !Known[size_t(Comp[K])] || Bars[size_t(Comp[K])]) Good = false;
-				for (int Q = 0; Q < 4; ++Q)
+				// (cornerwise too: a wedge of pavement between two roads that come together is one, not a row of scraps)
+				for (int Q = 0; Q < 9; ++Q)
 				{
-					const int Ni = I + (Q == 0) - (Q == 1), Nj = J + (Q == 2) - (Q == 3);
+					const int Ni = I + Q % 3 - 1, Nj = J + Q / 3 - 1;
 					if (Ni < 0 || Nj < 0 || Ni >= N || Nj >= N) continue;
 					const size_t C = size_t(Nj) * N + size_t(Ni);
 					if (Known[C] && Known[size_t(Comp[K])] && std::fabs((Sum[C] + D[C]) - (Sum[size_t(Comp[K])] + D[size_t(Comp[K])])) > 0.45) Good = false;
@@ -1001,7 +1013,7 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 					Comp.push_back(int(C));
 				}
 			}
-			if (!Good || double(Comp.size()) * WeldStep * WeldStep > IslandLeast) continue;
+			if (!Good || Deep < 0.12 || double(Comp.size()) * WeldStep * WeldStep > IslandLeast) continue;
 			for (int Cm : Comp)
 			{
 				Filled[size_t(Cm)] = 1;
@@ -1785,6 +1797,47 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 			}
 			Wholes.clear();
 		};
+		// (the painted marks, each a run of triangles that touch: a short one that another road hides much of is left out
+		// altogether, not drawn as shards)
+		std::vector<int> MarkOf(From.Idx.size() / 3, -1);
+		struct Mark { double X0 = 1e18, X1 = -1e18, Z0 = 1e18, Z1 = -1e18, Whole = 0.0, Kept = 0.0; };
+		std::vector<Mark> Marks;
+		struct Run { size_t Begin, End; int Of; };
+		std::vector<Run> Runs;
+		if (!Turf)
+		{
+			std::vector<int> Up;
+			const auto Root = [&Up](int A) { while (Up[size_t(A)] != A) { Up[size_t(A)] = Up[size_t(Up[size_t(A)])]; A = Up[size_t(A)]; } return A; };
+			std::unordered_map<long long, int> Corners;
+			size_t PartIn = 0;
+			for (size_t T = 0; T + 2 < From.Idx.size(); T += 3)
+			{
+				for (; PartIn < From.Parts.size() && From.Parts[PartIn].first <= T; ++PartIn) Corners.clear();
+				if (LookOf(&From.Col[From.Idx[T] * 3]) != ELook::Line) continue;
+				const int Me = int(Up.size());
+				Up.push_back(Me);
+				MarkOf[T / 3] = Me;
+				for (size_t K = 0; K < 3; ++K)
+				{
+					const size_t Vk = size_t(From.Idx[T + K]) * 3;
+					const auto Put = Corners.emplace(CellKey(static_cast<long long>(std::lround(double(From.Pos[Vk]) * 50.0)), static_cast<long long>(std::lround(double(From.Pos[Vk + 2]) * 50.0))), Me);
+					if (!Put.second) Up[size_t(Root(Me))] = Root(Put.first->second);
+				}
+			}
+			Marks.resize(Up.size());
+			for (size_t T = 0; T < MarkOf.size(); ++T)
+			{
+				if (MarkOf[T] < 0) continue;
+				MarkOf[T] = Root(MarkOf[T]);
+				Mark& Mk = Marks[size_t(MarkOf[T])];
+				for (size_t K = 0; K < 3; ++K)
+				{
+					const size_t Vk = size_t(From.Idx[T * 3 + K]) * 3;
+					Mk.X0 = std::fmin(Mk.X0, double(From.Pos[Vk])); Mk.X1 = std::fmax(Mk.X1, double(From.Pos[Vk]));
+					Mk.Z0 = std::fmin(Mk.Z0, double(From.Pos[Vk + 2])); Mk.Z1 = std::fmax(Mk.Z1, double(From.Pos[Vk + 2]));
+				}
+			}
+		}
 		for (size_t T = 0; T + 2 < From.Idx.size(); T += 3)
 		{
 			while (PartAt < From.Parts.size() && From.Parts[PartAt].first <= T) { Settle(); Id = From.Parts[PartAt++].second; Parts.emplace_back(uint32_t(To.Idx.size()), Id); }
@@ -1849,9 +1902,13 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 					size_t L = 0;
 					Set = Node(I, J, Tl, L) && (Tl->S[L] > 0.0f || Tl->D[L] != 0.0f);
 				}
+			Mark* const Mine = Look == ELook::Line && MarkOf[T / 3] >= 0 ? &Marks[size_t(MarkOf[T / 3])] : nullptr;
+			const size_t Began = To.Idx.size();
+			if (Mine != nullptr) { Mine->Whole += Size(P); if (Cut.empty()) Mine->Kept += Size(P); }
 			if (Cut.empty() && !Set)
 			{
 				for (int K = 0; K < 3; ++K) { const uint32_t Q = Keep(V[K]); To.Idx.push_back(Q); }
+				if (Mine != nullptr) Runs.push_back({Began, To.Idx.size(), MarkOf[T / 3]});
 				continue;
 			}
 			Bits.assign(1, P);
@@ -1882,10 +1939,12 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 				Bits.swap(Next);
 				if (Bits.empty()) break;
 			}
+			if (Mine != nullptr && !Cut.empty()) for (const CutPoly& Bit : Bits) Mine->Kept += Size(Bit);
 			if (Touched && Bits.size() > 1) Rejoin(Bits);
 			if (!Touched && !Set)
 			{
 				for (int K = 0; K < 3; ++K) { const uint32_t Q = Keep(V[K]); To.Idx.push_back(Q); }
+				if (Mine != nullptr) Runs.push_back({Began, To.Idx.size(), MarkOf[T / 3]});
 				continue;
 			}
 			// (Pile: the tarmac's bits kept by the lattice's triangles, a whole one's drawn as one: a finely split junction's
@@ -1997,8 +2056,27 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 				CutBy(CutBy, Bit, 8);
 			}
 			if (Bitty.size() > 6 && Bitty.size() < 6000) Fewer(Bitty, 0.004); else To.Idx.insert(To.Idx.end(), Bitty.begin(), Bitty.end());
+			if (Mine != nullptr) Runs.push_back({Began, To.Idx.size(), MarkOf[T / 3]});
 		}
 		Settle();
+		{
+			std::vector<uint32_t> Left;
+			size_t At = 0, PartNow = 0;
+			for (const Run& Rn : Runs)
+			{
+				const Mark& Mk = Marks[size_t(Rn.Of)];
+				if (Mk.Kept > 0.75 * Mk.Whole || Length2(Mk.X1 - Mk.X0, Mk.Z1 - Mk.Z0) > 9.0 || Rn.End == Rn.Begin) continue;
+				for (; PartNow < Parts.size() && Parts[PartNow].first <= Rn.Begin; ++PartNow) Parts[PartNow].first = uint32_t(Left.size() + Parts[PartNow].first - At);
+				Left.insert(Left.end(), To.Idx.begin() + long(At), To.Idx.begin() + long(Rn.Begin));
+				At = Rn.End;
+			}
+			if (At > 0)
+			{
+				for (; PartNow < Parts.size(); ++PartNow) Parts[PartNow].first = uint32_t(Left.size() + Parts[PartNow].first - At);
+				Left.insert(Left.end(), To.Idx.begin() + long(At), To.Idx.end());
+				To.Idx.swap(Left);
+			}
+		}
 		// (the points no triangle uses any more left out)
 		{
 			const size_t Tn = To.Vertices();
