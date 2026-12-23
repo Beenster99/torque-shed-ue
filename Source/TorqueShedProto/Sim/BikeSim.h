@@ -168,7 +168,8 @@ public:
 	bool ShiftDown();
 	// The key: the starter cranks for a moment (longer the harder it struggles, 0..1: worn plugs, a
 	// tired engine, frost), then it fires. Says why it won't ("" when it's cranking). And off.
-	std::string StartEngine(double Struggle = 0.0);
+	// CrankFor: how long this bike's starter turns it over, seconds (0: the usual).
+	std::string StartEngine(double Struggle = 0.0, double CrankFor = 0.0);
 	void StopEngine();
 	bool IsStarting() const { return Starting > 0.0; }
 

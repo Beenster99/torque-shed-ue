@@ -72,10 +72,20 @@ std::vector<float> RenderLoop(const FSpec& S, int Layer, double Rpm, int Seed);
 double LoopRpm(const FSpec& S, double Rpm);
 // A pop on the overrun (Strength 1), a downshift bang (2.5) or a backfire crack (4).
 std::vector<float> RenderPop(const FSpec& S, double Strength, int Seed);
-// The engine catching off the starter or the kick (and the starter motor freewheeling to a stop).
+// The engine catching off the starter or the kick.
 std::vector<float> RenderCatch(const FSpec& S, bool bKick, int Seed);
 // Turning it over: on the button, or kicked.
 std::vector<float> RenderStarter(const FSpec& S, bool bKick, double Seconds, int Seed);
+// [beenster, Dec 2026: "the starter motor is not good"] The recorded starter motor for an electric start
+// (Data/Audio/Starters, cut from beenster's own bikes being started): the one off the nearest engine, turned over
+// a little slower for a big twin. It runs to the engine firing, and StarterTail seconds of fade after.
+struct FStarter
+{
+	std::string File;
+	double Speed = 1.0;
+};
+constexpr double StarterTail = 0.08;
+FStarter StarterFor(const FSpec& S);
 // Overrun pops a second at Rpm, OverrunS seconds after the throttle shut (EngineSound.pop_rate).
 double PopRate(const FSpec& S, double Rpm, double OverrunS);
 // [beenster, build 160: "some of the sports engines should make a big pop/bang and a flame shoot from the
@@ -136,6 +146,10 @@ public:
 	// One-shots: pop (4), bang (2), crack (1), catch (2), starter (3). Ready once bShotsReady.
 	std::vector<std::vector<float>> Pops, Bangs, Cracks, Catches, Starters;
 	std::atomic<bool> bShotsReady{false};
+	// Its recorded starter motor (StarterFor), at its own rate; empty for a kick start or if it isn't there.
+	std::vector<float> StarterRec;
+	int StarterRate = Rate;
+	double StarterSpeed = 1.0;
 	// Recorded loops (2stroke_1): their own rate, the exhaust carrying the whole bike when there
 	// are no engine-side ones.
 	bool bRecorded = false, bExhaustOnly = false;

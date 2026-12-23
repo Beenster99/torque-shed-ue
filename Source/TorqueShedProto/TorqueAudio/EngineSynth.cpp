@@ -950,21 +950,19 @@ std::vector<float> RenderCatch(const FSpec& S, bool bKick, int Seed)
 		const double T = double(I) / Rate;
 		Out[I] *= (float)(0.8 * (T < 0.15 ? 1.0 : std::cos(Clamp01((T - 0.15) / 0.35) * Pi * 0.5)));
 	}
-	if (!bKick)
-	{
-		Ping(Out, 0, 2200.0, 0.006, 0.15, Rng);
-		double Phase = 0.0;
-		const double Hz = Style.MotorHz * 1.3;
-		const int Len = (int)(Rate * 0.18);
-		for (int I = 0; I < Len && I < N; ++I)
-		{
-			const double X = double(I) / Len;
-			Phase = std::fmod(Phase + Hz * (1.0 - X) / Rate, 1.0);
-			Out[I] += (float)((std::sin(Tau * Phase) + 0.4 * std::sin(Tau * Phase * 2.0)) * 0.05 * (1.0 - X) * (1.0 - X));
-		}
-	}
 	Limit(Out);
 	return Out;
+}
+
+FStarter StarterFor(const FSpec& S)
+{
+	const std::string Dir = "Audio/Starters/starter_";
+	if (S.Own == "monster") return {Dir + "vtwin.wav", 1.0};
+	if (S.Layout == "triple") return {Dir + "triple.wav", 1.0};
+	if (S.Cylinders >= 4) return {Dir + "v4.wav", S.Cc < 800.0 ? 1.06 : 1.0};
+	if (S.Layout == "vtwin") return {Dir + "vtwin_big.wav", S.Cc >= 1500.0 ? 0.86 : (S.Cc < 1000.0 ? 1.05 : 1.0)};
+	if (S.Layout == "single") return {Dir + "vtwin_big.wav", 1.08};
+	return {Dir + "vtwin.wav", S.Cc >= 1000.0 ? 0.92 : 1.0};   // (the parallel twins, the boxer)
 }
 
 double PopRate(const FSpec& S, double Rpm, double OverrunS)
@@ -1066,6 +1064,12 @@ std::shared_ptr<FBank> FBank::For(const FSpec& S, const FReader& Read, const FLi
 		}
 	// (a bike's own recording without a tickover of its own keeps its kind's recorded idle below it)
 	if (!Bank->bRecorded && Bank->IdleRec.empty()) Bank->LoadIdle(Read, List);
+	if (!Full.Kick)
+	{
+		const FStarter Motor = StarterFor(Full);
+		Bank->StarterRec = ReadWav(Read(Motor.File), Bank->StarterRate);
+		Bank->StarterSpeed = Motor.Speed;
+	}
 	Banks[Key] = Bank;
 	return Bank;
 }

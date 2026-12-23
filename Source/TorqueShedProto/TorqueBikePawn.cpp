@@ -2721,18 +2721,22 @@ void ATorqueBikePawn::PressIgnition()
 	if (Sim->EngineOn || Sim->IsStarting())
 	{
 		Sim->StopEngine();
+		if (Sound) Sound->StopCrank();
 		EngineNote = TEXT("Engine off");
 		EngineNoteFor = 1.2;
 	}
 	else
 	{
 		Sim->FuelLitres = Dash.FuelLitres;
-		const std::string Why = Sim->StartEngine();
+		// (its own starter motor, or its kick start, for as long as that takes to fire it)
+		const double CrankFor = Sound ? Sound->CrankSeconds() : 0.0;
+		const std::string Why = Sim->StartEngine(0.0, CrankFor);
 		if (!Why.empty())
 		{
 			EngineNote = UTF8_TO_TCHAR(Why.c_str());
 			EngineNoteFor = 2.0;
 		}
+		else if (CrankFor > 0.0) Sound->TurnOver();
 		else if (Sfx) Sfx->PlayOn(TEXT("starter"), Root, FVector(0.0, 0.0, 45.0), 0.0f, 0.8f);
 	}
 }
@@ -5299,6 +5303,7 @@ void ATorqueBikePawn::UpdateSound(float Dt)
 	}
 	// Switched off and on again on the key (the sim's starter): heard catching once it fires.
 	if (Sim->EngineOn && !bEngineWas) Sound->Catch();
+	else if (!Sim->EngineOn && !Sim->IsStarting()) Sound->StopCrank();   // (let go, or down, before it fired)
 	bEngineWas = Sim->EngineOn;
 	TorqueSound::RideInputs In;
 	In.Rpm = Sim->Rpm;

@@ -281,6 +281,43 @@ int main(int Argc, char** Argv)
 			}
 		WriteWav(OutDir + "/engine_" + C.Name + ".wav", All, OutRate);
 	}
+	// The starter: every electric start has a recorded motor, heard while the engine's off, silent once it's caught;
+	// a kick start its kick.
+	{
+		std::vector<FCase> Starts = Cases;
+		Starts.push_back({"kick_125", Make("2stroke", 1, 125, 1500, 11500, "full"), false});
+		Starts.back().S.Kick = true;
+		for (const FCase& C : Starts)
+		{
+			std::shared_ptr<FBank> B = FBank::For(C.S, Read, List);
+			if (B->Claim()) B->Bake();
+			TorqueSound::RideSound R;
+			R.Ambience = false;
+			R.IdleRpm = C.S.Idle;
+			R.SetEngine(B);
+			auto Play = [&R, &C](double Secs, bool bOn) {
+				std::vector<float> S((size_t)(Secs * 48000));
+				TorqueSound::RideInputs In;
+				In.Rpm = bOn ? C.S.Idle : C.S.Idle * 0.3;
+				In.EngineOn = bOn;
+				R.Set(In);
+				R.Render(S.data(), (int)S.size());
+				return S;
+			};
+			const double Secs = R.CrankSeconds();
+			CHECK(Secs > 0.3 && Secs < 1.2, "%s: cranks for %.2f s", C.Name, Secs);
+			Play(0.5, false);
+			R.TurnOver();
+			const std::vector<float> On = Play(Secs, false);
+			R.Catch();
+			Play(0.6, true);
+			CHECK(!R.Cranking(), "%s: the starter's still turning after the engine fired", C.Name);
+			const std::vector<float> After = Play(1.0, true);
+			const double Db = 20.0 * std::log10(Rms(On.data(), On.size()) / std::max(Rms(After.data(), After.size()), 1e-9));
+			std::printf("starter %-14s %.2f s, %+.1f dB to its tickover\n", C.Name, Secs, Db);
+			CHECK(Db > -9.0 && Db < 12.0, "%s: the starter's %.1f dB off its tickover", C.Name, Db);
+		}
+	}
 	// A quickshifter's crack: on a hard upshift, not off the throttle, and never without a quickshifter.
 	for (bool bQuick : {true, false})
 	{
