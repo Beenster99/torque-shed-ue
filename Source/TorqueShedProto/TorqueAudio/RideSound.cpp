@@ -202,6 +202,7 @@ void RideSound::GearChange(bool Up)
 	// Knocking it down a gear with the throttle shut: the revs come up against a shut throttle and
 	// unburnt mixture reaches a hot pipe, the moment a stock Speed Twin pops.
 	if (!Up && Target.Throttle < 0.15) DownshiftPop = 1.2;
+	if (Up && EngineVoice) EngineVoice->ShiftCrack();   // (a quickshifter, driven hard)
 	if (Clunks.empty()) return;
 	int I = (int)(Uniform() * Clunks.size()) % (int)Clunks.size();
 	if (I == LastClunk) I = (I + 1) % (int)Clunks.size();
@@ -221,6 +222,7 @@ void RideSound::Retune()
 	Crackle.BandPass(1700.0, 1.2);
 	PopBody.LowPass(320.0, 0.8);
 	const double Air = std::sqrt(Now.Speed * Now.Speed + 0.5 * Now.AirWind * Now.AirWind);   // the air going past
+	ChainBp.BandPass(std::min(700.0 + Now.Speed * 45.0, 3200.0), 1.4);
 	WindLp.LowPass(180.0 + Air * 22.0, 0.6);
 	WindBp.BandPass(500.0 + Air * 15.0, 0.7);
 	RainHiss.BandPass(2600.0, 0.6);
@@ -373,6 +375,7 @@ void RideSound::Render(float* Out, int N)
 	const double BarRingFall = std::exp(-1.0 / (Rate * 0.03));
 	const double GrainFall = std::exp(-1.0 / (Rate * 0.0025));
 	const double StoneFall = std::exp(-1.0 / (Rate * 0.0012));
+	const double ShellK = 1.0 - std::exp(-2.0 * Pi * 2500.0 / Rate);
 	const double SquealFollow = 1.0 - std::exp(-1.0 / (Rate * 0.03));
 	for (int S = 0; S < N; ++S)
 	{
@@ -482,7 +485,20 @@ void RideSound::Render(float* Out, int N)
 		}
 		const double Engine = EngineVoice ? EngineBuf[S] * EngineGain
 			: (Ex * Lerp(1.0, 0.75, Now.Inside) + In * Lerp(0.5, 1.2, Now.Inside)) * (1.0 - Share) + IdleOut * Share + Pop * Lerp(1.0, 0.7, Now.Inside);
-		const double EngineHeard = Engine * Running;
+		// Through the helmet: the most of what's over about 2.5 kHz stays outside it.
+		ShellLp += (Engine - ShellLp) * ShellK;
+		const double EngineHeard = Lerp(Engine, ShellLp, 0.65 * Now.Inside) * Running;
+
+		// The chain, quietly under it all from a walking pace, a little more with the drive pulling on it: noise
+		// swelling with each link that meets a tooth, not a note.
+		double Chain = 0.0;
+		if (Now.Speed > 0.5 && !Now.Airborne)
+		{
+			ChainPhase += Now.Speed * 23.0 / Rate;   // (teeth a metre of road, a 45-tooth sprocket on a 17-inch wheel)
+			ChainPhase -= std::floor(ChainPhase);
+			const double Link = 0.6 + 0.4 * std::cos(2.0 * Pi * ChainPhase);
+			Chain = ChainBp.Run(Noise()) * Link * 0.022 * Clamp01(Now.Speed / 12.0) * Lerp(0.7, 1.0, Load) * Lerp(1.0, 0.6, Now.Inside);
+		}
 
 		// Wind: rushing at speed, louder in the helmet.
 		const double V = Now.Speed;
@@ -645,7 +661,7 @@ void RideSound::Render(float* Out, int N)
 		}
 
 		const double Place = Ambience ? PlaceSample() + DistantSample() : 0.0;
-		double Mix = (EngineHeard * EngineLevel + (Wind + Bg + RainSound + Place) * AmbienceLevel + Tyre + Grid + Lever) * Volume;
+		double Mix = ((EngineHeard + Chain) * EngineLevel + (Wind + Bg + RainSound + Place) * AmbienceLevel + Tyre + Grid + Lever) * Volume;
 		// DC block, then a soft limit.
 		const double Hpo = Mix - HpIn + 0.995 * Hp;
 		HpIn = Mix;

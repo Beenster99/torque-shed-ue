@@ -1,5 +1,9 @@
 {
- "source": "src.wav",
+ "source": "Kawasaki KLE500.wav",
+ "recorded_rpm": [
+  5272,
+  7785
+ ],
  "loops": [
   {
    "file": "idle_1300.wav",
@@ -7,6 +11,51 @@
    "to_s": 8.5,
    "rpm": 1300,
    "seconds": 2.95
+  },
+  {
+   "file": "ex_on_5272.wav",
+   "from_s": 28.6,
+   "to_s": 29.2,
+   "rpm": 5272,
+   "spacing_hz": 43.94,
+   "slope_per_s": 0.035,
+   "rms": 0.1153
+  },
+  {
+   "file": "ex_on_6103.wav",
+   "from_s": 26.75,
+   "to_s": 27.35,
+   "rpm": 6103,
+   "spacing_hz": 50.86,
+   "slope_per_s": 0.075,
+   "rms": 0.0806
+  },
+  {
+   "file": "ex_on_6809.wav",
+   "from_s": 24.35,
+   "to_s": 24.95,
+   "rpm": 6809,
+   "spacing_hz": 56.74,
+   "slope_per_s": 0.239,
+   "rms": 0.067
+  },
+  {
+   "file": "ex_on_7785.wav",
+   "from_s": 23.55,
+   "to_s": 24.15,
+   "rpm": 7785,
+   "spacing_hz": 64.88,
+   "slope_per_s": 0.354,
+   "rms": 0.083
+  },
+  {
+   "file": "ex_off_6232.wav",
+   "from_s": 22.45,
+   "to_s": 23.05,
+   "rpm": 6232,
+   "spacing_hz": 51.93,
+   "slope_per_s": -0.213,
+   "rms": 0.1398
   }
  ]
 }

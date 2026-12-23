@@ -93,7 +93,7 @@ BIKES = {
                        "peak_torque_rpm": 8500.0, "redline": 11500.0, "idle_rpm": 1200.0, "mass": 55.0, "crank": "240",
                        "type": "800 triple", "price": 4600,
                        # [Bike V3 Sounds] the made triple's tone matched by ear to a real Trident 800 (measured, no audio used)
-                       "tone_high": 3.0, "tone_mid": -3.0},
+                       "tone_high": 5.0, "tone_mid": -3.0},
             "gearbox": {"primary": 1.85, "ratios": [2.6, 1.9, 1.55, 1.32, 1.16, 1.04], "shift_time": 0.05, "shift_feel": "slick",
                         "quickshifter": True, "dry_clutch": False, "type": "Six-speed with Shift Assist", "price": 900},
         },

@@ -113,7 +113,7 @@ int main(int Argc, char** Argv)
 		{"scout", [&Make] { FSpec S = Make("vtwin", 2, 1250, 1000, 8300, "stock", "60v"); S.Own = "scout"; return S; }(), true},
 		{"cb1000gt", [&Make] { FSpec S = Make("inline", 4, 1084, 1200, 12000, "stock", "flat"); S.Own = "cb1000gt"; return S; }(), true},
 		// (the Trident: the made triple, its tone matched by ear to a real one)
-		{"trident", [&Make] { FSpec S = Make("triple", 3, 798, 1200, 11500, "slip", "240"); S.ToneHigh = 3.0; S.ToneMid = -3.0; return S; }(), true},
+		{"trident", [&Make] { FSpec S = Make("triple", 3, 798, 1200, 11500, "slip", "240"); S.ToneHigh = 5.0; S.ToneMid = -3.0; return S; }(), true},
 		{"zx6r", [&Make] { FSpec S = Make("inline", 4, 636, 1400, 16000, "full", "flat"); S.Own = "zx6r"; return S; }(), true},
 		{"ktm1390", [&Make] { FSpec S = Make("vtwin", 2, 1350, 1300, 10200, "stock", "75v"); S.Own = "ktm1390"; return S; }(), true},
 		{"tracer9", [&Make] { FSpec S = Make("triple", 3, 890, 1250, 11000, "stock", "240"); S.Own = "tracer9"; return S; }(), true},
@@ -135,11 +135,13 @@ int main(int Argc, char** Argv)
 		CHECK(B->Finished() && B->bShotsReady, "%s didn't finish", C.Name);
 		CHECK(C.bIdleRec == !B->IdleRec.empty(), "%s: idle recording %s", C.Name, B->IdleRec.empty() ? "missing" : "unexpected");
 		// (these recordings are only a tickover: the bike standing, its blips too quick to loop)
-		static const std::map<std::string, double> OwnIdles = {{"panigale", 1350.0}, {"ktm1390", 1550.0}, {"tracer9", 1370.0}, {"kle500", 1300.0}, {"klr650", 1540.0}, {"monster", 1470.0}};
+		static const std::map<std::string, double> OwnIdles = {{"panigale", 1350.0}, {"ktm1390", 1550.0}, {"tracer9", 1370.0}, {"klr650", 1540.0}, {"monster", 1470.0}};
 		const auto OwnIt = OwnIdles.find(C.S.Own);
 		const double OwnIdle = OwnIt == OwnIdles.end() ? 0.0 : OwnIt->second;
 		if (OwnIdle > 0.0)
 			CHECK(!B->bOwn && std::fabs(B->IdleRecRpm - OwnIdle) < 1.0, "%s: own tickover not loaded (%.0f rpm)", C.Name, B->IdleRecRpm);
+		// (the KLE's has both: a tickover and its revs)
+		if (C.S.Own == "kle500") CHECK(std::fabs(B->IdleRecRpm - 1300.0) < 1.0, "%s: own tickover not loaded (%.0f rpm)", C.Name, B->IdleRecRpm);
 		if (!C.S.Own.empty() && OwnIdle == 0.0)
 		{
 			// Its own loops over the revs recorded, the made sound either side, no jump in level where they meet.
@@ -254,7 +256,51 @@ int main(int Argc, char** Argv)
 				std::printf("  %5.0f rpm: beats at %.1f Hz (firing %.1f, cycle %.1f)\n", Rpm, Got, Fire, Cycle);
 				CHECK(bWhole, "%s at %.0f rpm beats at %.1f Hz, not with its firings (%.1f Hz)", C.Name, Rpm, Got, Fire);
 			}
+		// [better bike sounds] A slow pull holds its level as it passes from one baked loop to the next, on a wide
+		// throttle and a part one: every loop turns with the one crank, so none cancels another.
+		if (!B->bRecorded)
+			for (double Thr : {1.0, 0.35})
+			{
+				FVoice W(B, OutRate);
+				std::vector<double> Db;
+				for (int K = 0; K < 80; ++K)
+				{
+					std::vector<float> S(OutRate / 10);
+					FVoice::FInputs In;
+					In.Rpm = Idle * 2.0 + (Red * 0.95 - Idle * 2.0) * K / 80.0;
+					In.Throttle = Thr;
+					W.Set(In);
+					W.Render(S.data(), (int)S.size());
+					if (K >= 5) Db.push_back(20.0 * std::log10(std::max(Rms(S.data(), S.size()), 1e-9)));
+				}
+				double Worst = 0.0;
+				for (size_t K = 2; K + 2 < Db.size(); ++K)
+					Worst = std::max(Worst, std::fabs(Db[K] - (Db[K - 2] + Db[K - 1] + Db[K + 1] + Db[K + 2]) / 4.0));
+				std::printf("  slow pull at %.2f throttle: level steps up to %.1f dB\n", Thr, Worst);
+				CHECK(Worst < 3.5, "%s: the level jumps %.1f dB in a slow pull", C.Name, Worst);
+			}
 		WriteWav(OutDir + "/engine_" + C.Name + ".wav", All, OutRate);
+	}
+	// A quickshifter's crack: on a hard upshift, not off the throttle, and never without a quickshifter.
+	for (bool bQuick : {true, false})
+	{
+		FSpec S = Cases[7].S;
+		S.Quickshifter = bQuick;
+		std::shared_ptr<FBank> B = FBank::For(S, Read, List);
+		if (B->Claim()) B->Bake();
+		FVoice V(B, 48000);
+		std::vector<float> Buf(24000);
+		FVoice::FInputs In;
+		In.Rpm = S.Redline * 0.8;
+		V.Set(In);
+		V.Render(Buf.data(), 24000);
+		V.ShiftCrack();
+		CHECK(V.ShiftCracks == 0, "a shift crack off the throttle");
+		In.Throttle = 1.0;
+		V.Set(In);
+		V.Render(Buf.data(), 24000);
+		V.ShiftCrack();
+		CHECK(V.ShiftCracks == (bQuick ? 1 : 0), "quickshifter %d: %d shift cracks", bQuick ? 1 : 0, V.ShiftCracks);
 	}
 	// Every layout about as loud as the rest (within 9 dB at idle and on the pull).
 	auto Spread = [](const std::vector<double>& L) {

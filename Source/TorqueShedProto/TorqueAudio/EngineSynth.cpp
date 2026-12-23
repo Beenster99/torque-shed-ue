@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <map>
 
 namespace TorqueEngine
@@ -13,10 +14,10 @@ namespace
 {
 constexpr double Pi = 3.14159265358979323846;
 constexpr double Tau = 2.0 * Pi;
-constexpr double LoopSeconds = 0.4;
+constexpr double LoopSeconds = 0.6;
 constexpr int Warmup = 2400;
 constexpr int WarmupTwoStroke = 9600;
-constexpr double BucketStep = 1.2;
+constexpr double BucketStep = 1.13;
 constexpr double SoundSpeedHot = 520.0;
 constexpr double SoundSpeedAir = 343.0;
 constexpr double PortDegrees = 180.0;
@@ -40,7 +41,9 @@ const FVoiceDef& VoiceOf(const std::string& Layout)
 		{"vtwin", {0.95, 0.7, 245.0, 0.42, {340.0, 1.8, 0.6}, {950.0, 3.0, 0.2}, 72.0, 0.5, 0.3, 130.0, {680.0, 3.0}, 1400.0, 0.12, 0.6}},
 		{"boxer", {0.85, 1.07, 235.0, 0.55, {600.0, 2.5, 0.5}, {1500.0, 3.0, 0.2}, 95.0, 0.5, 0.3, 160.0, {900.0, 3.0}, 1700.0, 0.14, 0.5}},
 		{"triple", {0.7, 1.0, 230.0, 0.5, {900.0, 2.5, 0.45}, {2100.0, 3.0, 0.3}, 100.0, 1.0, 0.24, 190.0, {1150.0, 3.5}, 2200.0, 0.18, 0.5}},
-		{"inline", {0.5, 1.0, 225.0, 0.55, {1700.0, 2.5, 0.6}, {3100.0, 3.5, 0.4}, 110.0, 0.75, 0.2, 210.0, {1500.0, 3.0}, 2800.0, 0.05, 0.45}},
+		// (voiced against beenster's own recordings of two fours, a 636 and a 1,084: their weight's in the firing note
+		// and its next two or three harmonics, up to 1,400 Hz, with little hiss over 3 kHz)
+		{"inline", {0.5, 1.0, 225.0, 0.55, {560.0, 1.1, 0.6}, {1700.0, 1.8, 0.12}, 110.0, 0.75, 0.2, 210.0, {700.0, 1.6}, 1700.0, 0.07, 0.45}},
 		{"2stroke", {0.0, 1.0, 190.0, 0.3, {2100.0, 3.0, 0.5}, {3400.0, 4.0, 0.35}, 120.0, 0.35, 0.18, 220.0, {1300.0, 3.0}, 3000.0, 0.05, 0.4}},
 	};
 	auto It = Voices.find(Layout);
@@ -435,7 +438,8 @@ std::vector<float> IntakeSide(const FSpec& S, double Rpm, double LoadIn, const s
 	const FRes D1 = Res(1870.0, 40.0), D2 = Res(3150.0, 45.0), D3 = Res(4420.0, 50.0);
 	const double BoxG = bCone ? 0.25 : 1.0;
 	const double Gas = Clamp(Rpm / (S.Redline * 0.6), 0.1, 1.3);
-	const double RaspG = (bCone ? 1.4 : 1.0) * (bOn ? 1.0 : 0.35) * 0.9 * Gas;
+	// (the rush of air's a breath under the honk, not a hiss over the engine: under half what it was, and duller)
+	const double RaspG = (bCone ? 1.4 : 1.0) * (bOn ? 1.0 : 0.35) * 0.4 * Gas;
 	const double HowlG = bOn ? 1.2 : 0.4;
 	const double MechG = 0.12 * Clamp(PerCyl / 300.0, 0.5, 1.4);
 	std::vector<float> Noise(N);
@@ -446,8 +450,8 @@ std::vector<float> IntakeSide(const FSpec& S, double Rpm, double LoadIn, const s
 	double Lp = 0.0, Bx1 = 0, Bx2 = 0, By1 = 0, By2 = 0, Hy1 = 0, Hy2 = 0, Rx1 = 0, Rx2 = 0, Ry1 = 0, Ry2 = 0;
 	double Tx1 = 0, Tx2 = 0, Ty1 = 0, Ty2 = 0, Cx1 = 0, Cx2 = 0, Cy1 = 0, Cy2 = 0, Dx1 = 0, Dx2 = 0;
 	double E1a = 0, E1b = 0, E2a = 0, E2b = 0, E3a = 0, E3b = 0, Prev = 0, Dc = 0;
-	const double Gain = Vo.Intake * (bCone ? 1.5 : 1.0) * 0.5;
-	const double Ila = 1.0 - std::exp(-Tau * (bCone ? 4500.0 : 3400.0) / Rate);
+	const double Gain = Vo.Intake * (bCone ? 1.5 : 1.0) * 0.62;   // (0.5 until its hiss was turned down: as loud as it was)
+	const double Ila = 1.0 - std::exp(-Tau * (bCone ? 3800.0 : 2700.0) / Rate);
 	double Il1 = 0.0, Il2 = 0.0;
 	int M = PosMod(-Warm, N);
 	for (int I = 0; I < Total; ++I)
@@ -806,7 +810,7 @@ double LoopRpm(const FSpec& S, double Rpm) { return LoopInfo(S, Rpm).Rpm; }
 std::vector<double> BucketRpms(const FSpec& S)
 {
 	const double Lo = S.Idle * 0.85, Hi = S.Redline * 1.05;
-	const int Count = (int)Clamp(CeilI(std::log(Hi / Lo) / std::log(BucketStep)) + 1, 5, 20);
+	const int Count = (int)Clamp(CeilI(std::log(Hi / Lo) / std::log(BucketStep)) + 1, 5, 32);
 	std::vector<double> Out;
 	for (int I = 0; I < Count; ++I) Out.push_back(LoopRpm(S, Lo * std::pow(Hi / Lo, double(I) / (Count - 1))));
 	return Out;
@@ -850,7 +854,9 @@ std::vector<float> RenderLoop(const FSpec& S, int Layer, double Rpm, int Seed)
 	const int Warm = IsTwoStroke(S) ? WarmupTwoStroke : Warmup;
 	std::vector<float> Out = bEx ? ExhaustSide(S, Info.Rpm, bOn ? 1.0 : 0.0, Events, Info.N, Warm, Rng)
 		: IntakeSide(S, Info.Rpm, bOn ? 1.0 : 0.0, Events, Info.N, Warm, Rng);
-	if (S.ToneHigh != 0.0 || S.ToneMid != 0.0) ApplyTone(Out, S.ToneHigh, S.ToneMid);
+	// (a four's short headers ring on 800 Hz; the recorded fours don't, so its pipe side is eased down there)
+	const double Mid = S.ToneMid + (bEx && S.Layout == "inline" ? -6.0 : 0.0);
+	if (S.ToneHigh != 0.0 || Mid != 0.0) ApplyTone(Out, S.ToneHigh, Mid);
 	return Out;
 }
 
@@ -1083,7 +1089,7 @@ std::vector<int> FBank::BakeOrder() const
 }
 
 std::map<double, std::array<std::vector<float>, Layers>> FBank::ReadLoops(const std::string& Dir, const FReader& Read,
-	const FLister& List)
+	const FLister& List, bool bStandIn)
 {
 	static const char* LayerNames[Layers] = {"ex_on", "ex_off", "in_on", "in_off"};
 	std::map<double, std::array<std::vector<float>, Layers>> Found;
@@ -1102,6 +1108,7 @@ std::map<double, std::array<std::vector<float>, Layers>> FBank::ReadLoops(const 
 			Found[std::atof(Base.substr(Prefix.size()).c_str())][L] = std::move(S);
 		}
 	}
+	if (!bStandIn) return Found;
 	for (auto& KV : Found)
 	{
 		auto& Lay = KV.second;
@@ -1133,6 +1140,7 @@ void FBank::LoadRecorded(const std::string& Dir, const FReader& Read, const FLis
 		Buckets.push_back(std::move(B));
 	}
 	bRecorded = true;
+	PhaseLoops();
 }
 
 void FBank::LoadOwn(const std::string& Dir, const FReader& Read, const FLister& List)
@@ -1153,7 +1161,19 @@ void FBank::LoadOwn(const std::string& Dir, const FReader& Read, const FLister& 
 		IdleBucket = BakeOrder()[0];
 		break;
 	}
-	auto Found = ReadLoops(Dir, Read, List);
+	std::map<double, std::array<bool, 2>> Got;
+	auto Found = ReadLoops(Dir, Read, List, false);
+	for (const auto& KV : Found) Got[KV.first] = {!KV.second[ExOn].empty(), !KV.second[ExOff].empty()};
+	// A loop recorded only on the throttle, or only off it, isn't the other: the voice takes that from the
+	// recorded revs either side. It stands in for it only where there's none near (or at the recording's ends).
+	for (auto It = Found.begin(); It != Found.end(); ++It)
+		for (int L = ExOn; L <= ExOff; ++L)
+		{
+			if (!It->second[L].empty()) continue;
+			bool bNear = false;
+			for (const auto& KV : Got) bNear = bNear || (KV.second[L] && std::fabs(std::log(KV.first / It->first)) < std::log(1.2));
+			if (!bNear || It == Found.begin() || std::next(It) == Found.end()) It->second[L] = It->second[L == ExOn ? ExOff : ExOn];
+		}
 	// (only loops at the made sound's rate: the voice plays every bucket at the one LoopRate)
 	if (Found.empty() || LoopRate != Rate)
 	{
@@ -1189,10 +1209,13 @@ void FBank::LoadOwn(const std::string& Dir, const FReader& Read, const FLister& 
 	// Each recorded loop as loud as the made sound at its revs, on or off the throttle: the bike sits in the
 	// game's mix like every other and rises with the revs as they do, whatever the wind and the throttle did
 	// in the recording (a ride's loops can be 20 dB apart), and the made buckets either side meet it level.
-	auto Made1 = [this](double Rpm, int Ex, int In) {
-		std::vector<float> Ref = RenderLoop(Spec, Ex, Rpm, 1);
-		const std::vector<float> RefIn = RenderLoop(Spec, In, Rpm, 1);
+	// (the made sound at the lowest recorded revs, for the recording's crank to be turned to)
+	std::vector<float> Low;
+	auto Made1 = [this, &Low](double Rpm, int Ex, int In) {
+		std::vector<float> Ref = MadeLoop(Ex, Rpm, 1);
+		const std::vector<float> RefIn = MadeLoop(In, Rpm, 1);
 		for (size_t K = 0; K < Ref.size() && K < RefIn.size(); ++K) Ref[K] += (float)(OwnInFold * RefIn[K]);
+		if (Low.empty()) Low = Ref;
 		return Rms(Ref);
 	};
 	for (size_t I = 0; I < Rpms.size(); ++I)
@@ -1211,6 +1234,8 @@ void FBank::LoadOwn(const std::string& Dir, const FReader& Read, const FLister& 
 	OwnGain = 1.0;
 	bExhaustOnly = true;
 	bOwn = true;
+	OwnMade = PhaseOf(Low, OwnLo, true);
+	PhaseLoops();
 	if (!IdleRec.empty())
 	{
 		// (the buckets changed: the tickover's level from the nearest one, now if it's a recorded one)
@@ -1250,6 +1275,95 @@ void FBank::LoadIdle(const FReader& Read, const FLister& List)
 	}
 }
 
+std::vector<float> FBank::MadeLoop(int Layer, double Rpm, int Seed)
+{
+	// Above a third of the redline each loop is set to rise LevelRise dB an octave from the level there.
+	constexpr double LevelRise = 3.0;
+	const double From = Spec.Redline * 0.35;
+	if (!bLevelRef)
+	{
+		for (int L = 0; L < Layers; ++L) LevelRef[L] = Rms(RenderLoop(Spec, L, From, 1));
+		bLevelRef = true;
+	}
+	std::vector<float> Out = RenderLoop(Spec, Layer, Rpm, Seed);
+	const double Have = Rms(Out);
+	if (Rpm <= From || Have < 1e-6)
+	{
+		// (tickover up a decibel or so: with the hiss gone it sat a little low against the wind and the recorded two-stroke)
+		const double Up = 1.0 + 0.15 * (1.0 - SmoothStep(Spec.Idle * 1.2, Spec.Idle * 1.8, Rpm));
+		for (float& V : Out) V = (float)(V * Up);
+		return Out;
+	}
+	const double Want = LevelRef[Layer] * std::pow(10.0, LevelRise * std::log2(Rpm / From) / 20.0);
+	// (eased in over the first third above it)
+	const double G = std::pow(Clamp(Want / Have, 0.4, 3.0), SmoothStep(From, From * 1.33, Rpm));
+	for (float& V : Out) V = (float)(V * G);
+	return Out;
+}
+
+FBank::FPhase FBank::PhaseOf(const std::vector<float>& L, double Rpm, bool bMade) const
+{
+	constexpr int Points = 128;
+	FPhase P;
+	P.Rms = Rms(L);
+	if (L.empty() || P.Rms < 1e-6) return P;
+	P.Fold = !bMade && Spec.Crank == "flat" ? 0.25 : 1.0;
+	const double Units = L.size() / (double)(bMade ? Rate : LoopRate) * Rpm / 60.0 * 360.0 / CycleDegrees(Spec) / P.Fold;
+	const int Whole = RoundI(Units);
+	if (Whole < 1 || std::fabs(Units - Whole) > (P.Fold < 1.0 ? 0.3 : 0.12)) return P;
+	P.Turn = (double)L.size() / Whole;
+	P.Mean.assign(Points, 0.0f);
+	for (int U = 0; U < Whole; ++U)
+		for (int I = 0; I < Points; ++I) P.Mean[I] += L[(size_t)((U + (double)I / Points) * P.Turn) % L.size()];
+	for (float& V : P.Mean) V = (float)(V / (Whole * P.Rms));
+	return P;
+}
+
+double FBank::Alike(const FPhase& A, const FPhase& B)
+{
+	if (A.Turn <= 0.0 || B.Turn <= 0.0 || A.Fold != B.Fold || A.Mean.size() != B.Mean.size() || A.Mean.empty()) return 0.0;
+	double D = 0.0;
+	for (size_t I = 0; I < A.Mean.size(); ++I) D += (double)A.Mean[I] * B.Mean[I];
+	return Clamp(D / A.Mean.size(), -1.0, 1.0);
+}
+
+void FBank::TurnTo(FPhase& P, const FPhase& Ref)
+{
+	if (P.Turn <= 0.0 || Ref.Mean.size() != P.Mean.size()) return;
+	const size_t N = P.Mean.size();
+	size_t Best = 0;
+	double BestD = -1e30;
+	for (size_t S = 0; S < N; ++S)
+	{
+		double D = 0.0;
+		for (size_t I = 0; I < N; ++I) D += (double)Ref.Mean[I] * P.Mean[(I + S) % N];
+		if (D > BestD) { BestD = D; Best = S; }
+	}
+	P.At = (double)Best / N;
+	std::rotate(P.Mean.begin(), P.Mean.begin() + (std::ptrdiff_t)Best, P.Mean.end());
+}
+
+// Recorded loops start wherever they were cut: each is turned to match the one below it (the lowest to the made
+// sound, whose crank is known), and off the throttle to on it.
+void FBank::PhaseLoops()
+{
+	const FPhase* Last[Layers] = {&OwnMade, nullptr, nullptr, nullptr};
+	for (size_t I = 0; I < Rpms.size(); ++I)
+	{
+		FBucket& B = *Buckets[I];
+		if (!B.bReady) continue;
+		for (int L = 0; L < Layers; ++L)
+		{
+			if (B.Loop[L].empty()) continue;
+			FPhase& P = B.Phase[L];
+			P = PhaseOf(B.Loop[L], Rpms[I], false);
+			const FPhase* Ref = Last[L] ? Last[L] : Last[ExOn];
+			if (Ref) TurnTo(P, *Ref);
+			if (P.Turn > 0.0) Last[L] = &P;
+		}
+	}
+}
+
 void FBank::Bake()
 {
 	bStarted = true;
@@ -1260,7 +1374,7 @@ void FBank::Bake()
 		{
 			FBucket& B = *Buckets[I];
 			if (B.bReady) continue;   // (a bike's own recorded bucket)
-			for (int L = 0; L < Layers; ++L) B.Loop[L] = RenderLoop(Spec, L, Rpms[I], I + 1);
+			for (int L = 0; L < Layers; ++L) B.Loop[L] = MadeLoop(L, Rpms[I], I + 1);
 			if (bOwn)
 			{
 				// One exhaust-side sound, as the recording is: the engine side folded in, at the recording's level.
@@ -1277,6 +1391,8 @@ void FBank::Bake()
 				IdleMadeEx = Rms(B.Loop[ExOff]);
 				IdleMadeIn = Rms(B.Loop[InOff]);
 			}
+			for (int L = 0; L < Layers; ++L)
+				if (!B.Loop[L].empty()) B.Phase[L] = PhaseOf(B.Loop[L], Rpms[I], true);
 			B.bReady = true;
 			if (++Done == 2) BakeShots();
 		}
@@ -1330,6 +1446,17 @@ double FVoice::At(const std::vector<float>& S, double Pos)
 	return S[I] + (S[I + 1] - S[I]) * F;
 }
 
+double FVoice::Round(const std::vector<float>& L, double Pos)
+{
+	// Four points (Hermite): between two samples in a straight line the top of a pitched-up loop goes dull and gritty.
+	const size_t N = L.size(), K = (size_t)Pos;
+	const double F = Pos - K;
+	const size_t K1 = K + 1 < N ? K + 1 : 0, K2 = K1 + 1 < N ? K1 + 1 : 0;
+	const double A = L[K > 0 ? K - 1 : N - 1], B = L[K], C = L[K1], D = L[K2];
+	const double C1 = 0.5 * (C - A), C2 = A - 2.5 * B + 2.0 * C - 0.5 * D, C3 = 0.5 * (D - A) + 1.5 * (B - C);
+	return ((C3 * F + C2) * F + C1) * F + B;
+}
+
 int FVoice::Sounding() const
 {
 	int N = 0;
@@ -1347,6 +1474,16 @@ void FVoice::PlayShot(const std::vector<std::vector<float>>& From, double Gain, 
 	Slot->Pos = 0.0;
 	Slot->Step = Pitch * Rate / OutRate;
 	Slot->Gain = Gain;
+}
+
+void FVoice::ShiftCrack()
+{
+	const FSpec& S = BankRef->Spec;
+	if (!S.Quickshifter || IsTwoStroke(S)) return;
+	const double Hard = Clamp01((Revs / S.Redline - 0.45) / 0.35) * Clamp01((Load - 0.4) / 0.4);
+	if (Hard <= 0.05) return;
+	PlayShot(BankRef->Pops, Hard * Clamp(0.35 + 0.3 * ExhaustOf(S.Exhaust).Pops, 0.35, 1.0), Uni(1.0, 1.15));
+	++ShiftCracks;
 }
 
 void FVoice::Catch()
@@ -1373,7 +1510,22 @@ void FVoice::Update(double Dt)
 	CatchT += Dt;
 	const double Rise = CatchT < 0.3 ? 5.0 : 14.0;
 	Level += (Alive - Level) * (1.0 - std::exp(-Dt * (Want.bRunning ? Rise : 4.0)));
-	const double Rpm = std::max(Want.Rpm, 1.0);
+	const double Asked = std::max(Want.Rpm, 1.0);
+	// The revs follow the game's in about a hundredth of a second, so its frames aren't heard as steps.
+	if (Revs <= 0.0) Revs = Asked;
+	Revs += (Asked - Revs) * (1.0 - std::exp(-Dt / 0.012));
+	const double Rpm = Revs;
+	// Each cycle or so a touch quicker or slower: a hundredth at tickover (a lumpy engine more), steadier as the
+	// revs and the load come up.
+	FlutterIn -= Dt * Rpm / 60.0 * 360.0 / CycleDegrees(S);
+	if (FlutterIn <= 0.0)
+	{
+		const double Lump = S.Cylinders <= 1 ? 1.5 : (S.Cylinders == 2 ? 1.2 : 0.8);
+		const double Amp = Lump * (0.0018 + 0.009 * std::exp(-std::max(Rpm - S.Idle, 0.0) / 1200.0)) * Lerp(1.0, 0.6, Clamp01(Load));
+		FlutterTo = Clamp(std::normal_distribution<double>(0.0, Amp)(Rng), -2.5 * Amp, 2.5 * Amp);
+		FlutterIn = 1.0;
+	}
+	Flutter += (FlutterTo - Flutter) * (1.0 - std::exp(-Dt * Rpm / 60.0));
 	const double Life = Level * Clamp01((Rpm - S.Idle * 0.25) / (S.Idle * 0.5));
 	// In the helmet you hear the airbox, behind the bike the pipe; someone else's bike is mostly pipe.
 	double Mix[2] = {Lerp(1.0, 0.75, Want.Inside), Lerp(0.7, 1.3, Want.Inside)};
@@ -1402,61 +1554,140 @@ void FVoice::Update(double Dt)
 	for (FPlayer& P : Players) P.bWanted = false;
 	if (Life > 0.001)
 	{
-		int Lo = -1, Hi = -1;
-		for (int I = 0; I < (int)B.Rpms.size(); ++I)
-		{
-			if (!B.Buckets[I]->bReady) continue;
-			if (B.Rpms[I] <= Rpm) Lo = I;
-			else if (Hi < 0) Hi = I;
-		}
-		std::pair<int, double> Pairs[2] = {{-1, 0.0}, {-1, 0.0}};
-		if (Lo >= 0 && Hi >= 0)
-		{
-			const double U = std::log(Rpm / B.Rpms[Lo]) / std::log(B.Rpms[Hi] / B.Rpms[Lo]);
-			Pairs[0] = {Lo, std::cos(U * Pi * 0.5)};
-			Pairs[1] = {Hi, std::sin(U * Pi * 0.5)};
-		}
-		else if (Lo >= 0 || Hi >= 0)
-		{
-			Pairs[0] = {Lo >= 0 ? Lo : Hi, 1.0};
-		}
 		const double L = Clamp01(Load);
 		const double WOn = std::sin(L * Pi * 0.5), WOff = std::cos(L * Pi * 0.5);
-		for (const auto& Pr : Pairs)
+		for (int Side = 0; Side < 2; ++Side)
 		{
-			if (Pr.first < 0) continue;
-			const double Pitch = Rpm / B.Rpms[Pr.first];
-			for (int Layer = 0; Layer < Layers; ++Layer)
+			// Side 0 the exhaust, 1 the engine. Each of its two loads takes the buckets either side of the revs that have it.
+			struct FPick { int Bucket = -1; double W = 0.0; };
+			FPick Picks[2][2];
+			double Level2[2] = {0.0, 0.0};
+			for (int Off = 0; Off < 2; ++Off)
 			{
-				const bool bEx = Layer == ExOn || Layer == ExOff;
-				const bool bOnLayer = Layer == ExOn || Layer == InOn;
-				const double W = bOnLayer ? WOn : WOff;
-				if (W <= 0.001) continue;
-				if (B.Buckets[Pr.first]->Loop[Layer].empty()) continue;
-				const double G = Pr.second * W * Life * Made * (bEx ? Mix[0] * Loud : Mix[1]);
-				// Its player: the one on it already, else a free one (or the quietest fading out).
-				FPlayer* Use = nullptr;
-				for (FPlayer& P : Players)
-					if (P.Layer == Layer && P.bOn && P.Bucket == Pr.first) { Use = &P; break; }
-				if (!Use)
+				const int Layer = Side * 2 + Off;
+				int Lo = -1, Hi = -1;
+				for (int I = 0; I < (int)B.Rpms.size(); ++I)
 				{
-					if (G < 0.002) continue;
-					for (FPlayer& P : Players)
-						if (P.Layer == Layer && !P.bOn) { Use = &P; break; }
-					if (!Use)
-						for (FPlayer& P : Players)
-							if (P.Layer == Layer && !P.bWanted && (!Use || P.Gain < Use->Gain)) Use = &P;
-					if (!Use) continue;
-					Use->bOn = true;
-					Use->Bucket = Pr.first;
-					Use->Gain = 0.0;
-					// Each loop starts somewhere different so the layers don't line up and phase.
-					Use->Pos = Uni(0.0, (double)B.Buckets[Pr.first]->Loop[Layer].size() - 1.0);
+					if (!B.Buckets[I]->bReady || B.Buckets[I]->Loop[Layer].empty()) continue;
+					if (B.Rpms[I] <= Rpm) Lo = I;
+					else if (Hi < 0) Hi = I;
 				}
-				Use->bWanted = true;
-				Use->Target = G;
-				Use->Pitch = Pitch;
+				if (Lo >= 0 && Hi >= 0)
+				{
+					const double U = std::log(Rpm / B.Rpms[Lo]) / std::log(B.Rpms[Hi] / B.Rpms[Lo]);
+					double A = std::cos(U * Pi * 0.5), Z = std::sin(U * Pi * 0.5);
+					// Turning together, two loops alike add up to more than two that aren't: held level by how alike they are.
+					const FBank::FPhase& Pa = B.Buckets[Lo]->Phase[Layer];
+					const FBank::FPhase& Pz = B.Buckets[Hi]->Phase[Layer];
+					const double Ra = A * Pa.Rms, Rz = Z * Pz.Rms, Apart = Ra * Ra + Rz * Rz;
+					if (Apart > 0.0)
+					{
+						const double G = Clamp(1.0 / std::sqrt(std::max(1.0 + 2.0 * Ra * Rz * FBank::Alike(Pa, Pz) / Apart, 0.25)), 0.7, 1.5);
+						A *= G;
+						Z *= G;
+						Level2[Off] = Apart;
+					}
+					Picks[Off][0] = {Lo, A};
+					Picks[Off][1] = {Hi, Z};
+				}
+				else if (Lo >= 0 || Hi >= 0)
+				{
+					const int One = Lo >= 0 ? Lo : Hi;
+					Picks[Off][0] = {One, 1.0};
+					Level2[Off] = B.Buckets[One]->Phase[Layer].Rms * B.Buckets[One]->Phase[Layer].Rms;
+				}
 			}
+			double Both = 1.0;
+			if (Picks[0][0].Bucket >= 0 && Picks[1][0].Bucket >= 0)
+			{
+				const double Pon = WOn * WOn * Level2[0], Poff = WOff * WOff * Level2[1];
+				const double Rho = FBank::Alike(B.Buckets[Picks[0][0].Bucket]->Phase[Side * 2], B.Buckets[Picks[1][0].Bucket]->Phase[Side * 2 + 1]);
+				if (Pon + Poff > 0.0) Both = Clamp(1.0 / std::sqrt(std::max(1.0 + 2.0 * Rho * std::sqrt(Pon * Poff) / (Pon + Poff), 0.25)), 0.7, 1.5);
+			}
+			for (int Off = 0; Off < 2; ++Off)
+				for (const FPick& Pick : Picks[Off])
+				{
+					const double W = Off ? WOff : WOn;
+					if (Pick.Bucket < 0 || W <= 0.001) continue;
+					const int Layer = Side * 2 + Off;
+					const double G = Pick.W * W * Both * Life * Made * (Side == 0 ? Mix[0] * Loud : Mix[1]);
+					const FBank::FPhase& Ph = B.Buckets[Pick.Bucket]->Phase[Layer];
+					// Its player: the one on it already, else a free one (or the quietest fading out).
+					FPlayer* Use = nullptr;
+					for (FPlayer& P : Players)
+						if (P.Layer == Layer && P.bOn && P.Bucket == Pick.Bucket) { Use = &P; break; }
+					if (!Use)
+					{
+						if (G < 0.002) continue;
+						for (FPlayer& P : Players)
+							if (P.Layer == Layer && !P.bOn) { Use = &P; break; }
+						if (!Use)
+							for (FPlayer& P : Players)
+								if (P.Layer == Layer && !P.bWanted && (!Use || P.Gain < Use->Gain)) Use = &P;
+						if (!Use) continue;
+						Use->bOn = true;
+						Use->Bucket = Pick.Bucket;
+						Use->Gain = 0.0;
+						Use->Mix = 1.0;
+						const double Len = (double)B.Buckets[Pick.Bucket]->Loop[Layer].size();
+						if (Ph.Turn > 0.0)
+						{
+							// In at the crank's angle, on any of its cycles.
+							const double Units = std::round(Len / Ph.Turn);
+							const double Pos = (std::floor(Uni(0.0, Units)) + std::fmod(Crank / Ph.Fold, 1.0) + Ph.At) * Ph.Turn;
+							Use->Pos = std::fmod(Pos, Len);
+						}
+						else
+						{
+							Use->Pos = Uni(0.0, Len - 1.0);
+						}
+						Use->HopIn = Uni(0.15, 0.4);
+					}
+					Use->bWanted = true;
+					Use->Target = G;
+					// Samples of the loop to one out: with the crank, or by the revs if where it is isn't known.
+					Use->Pitch = Ph.Turn > 0.0 ? Rpm * (1.0 + Flutter) / 60.0 * 360.0 / CycleDegrees(S) / Ph.Fold * Ph.Turn / OutRate
+						: Rpm * (1.0 + Flutter) / B.Rpms[Pick.Bucket] * B.LoopRate / OutRate;
+					// A short loop going round and round is heard as one: every so often it jumps to another of its
+					// cycles, at the same crank angle, so what's heard never comes round the same.
+					Use->HopIn -= Dt;
+					if (Use->HopIn <= 0.0 && Use->Mix >= 1.0)
+					{
+						Use->HopIn = Uni(0.15, 0.4);
+						const double Len = (double)B.Buckets[Pick.Bucket]->Loop[Layer].size();
+						const int Whole = Ph.Turn > 0.0 ? RoundI(Len / Ph.Turn * Ph.Fold) : 0;
+						if (Whole >= 4)
+						{
+							// Of three cycles picked, and a little either side of the crank's angle in each (a recorded engine's
+							// cycles aren't all quite the same length), the place most like where it is now: no smear as it jumps.
+							const std::vector<float>& Lp = B.Buckets[Pick.Bucket]->Loop[Layer];
+							const double Cycle = Ph.Turn / Ph.Fold, Unit = Use->Pos / Ph.Turn - Ph.At;
+							const double Off0 = std::fmod(Crank / Ph.Fold, 1.0) - (Unit - std::floor(Unit));
+							const double Home = Use->Pos + (Off0 - std::round(Off0)) * Ph.Turn;   // (where the crank says it should be)
+							double BestAt = Use->Pos, BestLike = -1e30;
+							for (int Try = 0; Try < 3; ++Try)
+							{
+								const double To = Home + std::uniform_int_distribution<int>(1, Whole - 1)(Rng) * Cycle;
+								for (int Fine = -6; Fine <= 6; ++Fine)
+								{
+									const size_t P0 = (size_t)Use->Pos, P1 = (size_t)std::fmod(To + Fine * 0.006 * Cycle + Len, Len), Size = Lp.size();
+									double Like = 0.0, Size1 = 1e-9;
+									for (size_t K = 0; K < 192; ++K)
+									{
+										const double X0 = Lp[(P0 + K * 2) % Size], X1 = Lp[(P1 + K * 2) % Size];
+										Like += X0 * X1;
+										Size1 += X1 * X1;
+									}
+									Like /= std::sqrt(Size1);
+									if (Like > BestLike) { BestLike = Like; BestAt = std::fmod(To + Fine * 0.006 * Cycle + Len, Len); }
+								}
+							}
+							Use->Was = Use->Pos;
+							Use->Mix = 0.0;
+							Use->Pos = BestAt;
+						}
+					}
+				}
 		}
 	}
 	for (FPlayer& P : Players)
@@ -1492,52 +1723,63 @@ void FVoice::Render(float* Out, int N)
 {
 	const FBank& B = *BankRef;
 	const double Ease = 1.0 - std::exp(-1.0 / (GainEase * OutRate));
-	const double LoopStep = (double)B.LoopRate / OutRate;
-	for (int I = 0; I < N; ++I)
+	const double HopStep = 1.0 / (0.012 * OutRate);   // the jump's crossfade, 12 ms
+	// A stretch at a time (up to the voice's next look at what it wants), each loop run through it in turn.
+	for (int From = 0; From < N;)
 	{
-		if (Block-- <= 0)
+		if (Block <= 0)
 		{
 			Update((double)UpdateEvery / OutRate);
-			Block = UpdateEvery - 1;
+			Block = UpdateEvery;
+			CrankStep = Revs * (1.0 + Flutter) / 60.0 * 360.0 / CycleDegrees(B.Spec) / OutRate;
 		}
-		double Sum = 0.0;
+		const int Count = std::min(Block, N - From);
+		float* To = Out + From;
+		Block -= Count;
+		From += Count;
+		Crank = std::fmod(Crank + CrankStep * Count, 4.0);
 		for (FPlayer& P : Players)
 		{
 			if (!P.bOn) continue;
-			P.Gain += (P.Target - P.Gain) * Ease;
 			if (!P.bWanted && P.Gain < 0.0005)
 			{
 				P.bOn = false;
 				continue;
 			}
 			const std::vector<float>& L = B.Buckets[P.Bucket]->Loop[P.Layer];
-			const size_t Len = L.size();
-			// Seamless: the loop's start read on past its end.
-			const size_t K = (size_t)P.Pos;
-			const double F = P.Pos - K;
-			const double A = L[K % Len], Bv = L[(K + 1) % Len];
-			Sum += (A + (Bv - A) * F) * P.Gain;
-			P.Pos += P.Pitch * LoopStep;
-			while (P.Pos >= Len) P.Pos -= Len;
-		}
-		if (!B.IdleRec.empty())
-		{
-			IdleGain += (IdleTarget - IdleGain) * Ease;
-			if (IdleGain > 0.0005 || IdleTarget > 0.0005)
+			const double Len = (double)L.size();
+			for (int I = 0; I < Count; ++I)
 			{
-				Sum += At(B.IdleRec, IdlePos) * IdleGain;
+				P.Gain += (P.Target - P.Gain) * Ease;
+				// Seamless: the loop's start read on past its end.
+				double Y = Round(L, P.Pos);
+				if (P.Mix < 1.0)
+				{
+					Y = Y * P.Mix + Round(L, P.Was) * (1.0 - P.Mix);
+					P.Mix += HopStep;
+					P.Was += P.Pitch;
+					while (P.Was >= Len) P.Was -= Len;
+				}
+				To[I] += (float)(Y * P.Gain);
+				P.Pos += P.Pitch;
+				while (P.Pos >= Len) P.Pos -= Len;
+			}
+		}
+		if (!B.IdleRec.empty() && (IdleGain > 0.0005 || IdleTarget > 0.0005))
+			for (int I = 0; I < Count; ++I)
+			{
+				IdleGain += (IdleTarget - IdleGain) * Ease;
+				To[I] += (float)(At(B.IdleRec, IdlePos) * IdleGain);
 				IdlePos += IdleStep;
 				if (IdlePos >= B.IdleRec.size() - 1) IdlePos -= B.IdleRec.size() - 1;
 			}
-		}
 		for (FShot& S : Shots)
-		{
-			if (!S.S) continue;
-			Sum += At(*S.S, S.Pos) * S.Gain;
-			S.Pos += S.Step;
-			if (S.Pos >= S.S->size() - 1) S.S = nullptr;
-		}
-		Out[I] += (float)Sum;
+			for (int I = 0; I < Count && S.S; ++I)
+			{
+				To[I] += (float)(At(*S.S, S.Pos) * S.Gain);
+				S.Pos += S.Step;
+				if (S.Pos >= S.S->size() - 1) S.S = nullptr;
+			}
 	}
 }
 } // namespace TorqueEngine

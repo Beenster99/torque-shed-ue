@@ -187,6 +187,10 @@ private:
 
 	std::unique_ptr<TorqueEngine::FVoice> EngineVoice;
 	std::vector<float> EngineBuf;
+	// [better bike sounds, Dec 2026] In the helmet: its shell and padding take the top off the engine. And the
+	// chain: a soft whir off the sprockets, its links meeting the teeth, with the road speed.
+	double ShellLp = 0.0, ChainPhase = 0.0;
+	Biquad ChainBp;
 
 	void Retune();
 	int RetuneIn = 0;
