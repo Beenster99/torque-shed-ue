@@ -273,6 +273,8 @@ struct RideMesh
 	// the field runs to the tarmac's worn edge with no strip of another grass between (beenster: "remove
 	// this edge and blend the topology of the countryside to the edge of the road"). Null for none.
 	std::shared_ptr<RideMesh> Turf;
+	// [junctions, opus56] Which sheet of a road piece its triangles belong to (from this index on: RidePlan::WeldPart).
+	std::vector<std::pair<uint32_t, long long>> Parts;
 	// [Nov 30] The kits' painted and plain parts (warehouses, farm buildings and their yards' props: doors,
 	// frames, vehicles, skips) in M_RidePaint, the vertex colour as it is. In the road's material they took its
 	// verge mottle, a marbled noise on every door (beenster on 177, Little Langdale: "odd materials"). Null for none.
@@ -708,7 +710,7 @@ public:
 	double GroundUncut(double X, double Z, double Coarse, bool NoBores, bool Trough) const;   // [ferries] (GroundOf before FerryCut)
 	// [build 155 feedback] The land mesh's own heights at its points (LandTile, LandDrawnAt): Ground, with the
 	// near squares' points by a watercourse under its water (BanksTile draws the banks over them).
-	double LandGround(double X, double Z, double Step) const { return GroundOf(X, Z, Step, Step > 8.5, std::fabs(Step - LandGrid) < 0.1); }
+	double LandGround(double X, double Z, double Step) const { return WeldGround(X, Z, Step, GroundOf(X, Z, Step, Step > 8.5, std::fabs(Step - LandGrid) < 0.1)); }
 
 	// A square of ground, Cells by Cells, from (X0, Z0), with a skirt hanging from its edge (so a finer
 	// piece beside a coarser one shows no crack), coloured by what covers it. A square with points 8 m
@@ -813,6 +815,27 @@ public:
 	bool SeenFromRoad(const GardenClear& Clear, double X, double Z, const P2& Foot) const;   // [gardens] (a clear line to the road)
 	// Road Which from point First to Last (both included): its surface, its shoulders and its paint.
 	void RoadPiece(int Which, int First, int Last, RideMesh& Out) const;
+	// [junctions, opus56] The roads' tarmac welded into one surface (World/WorldRideWeld.cpp): RoadPiece is the piece as made
+	// (RoadPieceUnwelded), its overlaps with every other road cut away and what is left set to one shared height.
+	enum EWeldPart { WeldStrip = 0, WeldWhole = 1, WeldMouth = 2, WeldKnot = 3, WeldApron = 4 };
+	static long long WeldPart(EWeldPart Kind, long long Of) { return Of * 8 + Kind; }
+	static constexpr int WeldPoints = 64;   // (ATorqueRideWorld's PiecePoints)
+	struct WeldRaw;
+	struct WeldTile;
+	struct WeldStore;
+	std::shared_ptr<WeldStore> Weld;
+	void MakeWeldStore();
+	bool WeldsRoads() const;
+	void RoadPieceUnwelded(int Which, int First, int Last, RideMesh& Out) const;
+	void RoadPieceRaw(int Which, int First, int Last, RideMesh& Out) const;   // (with the land as the roads alone cut it)
+	void WeldRawOf(const RideMesh& M, WeldRaw& Raw) const;
+	void WeldRankOf(long long Part, double& Gives, double& Rank) const;
+	std::shared_ptr<const WeldRaw> WeldRawAt(int Which, int Chunk) const;
+	std::shared_ptr<const WeldRaw> WeldKeep(long long Key, const std::shared_ptr<const WeldRaw>& Made) const;
+	std::shared_ptr<const WeldTile> WeldTileAt(int Ti, int Tj, bool Make) const;
+	void SolveWeldTile(int Ti, int Tj, WeldTile& Out) const;
+	void WeldPiece(int Which, RideMesh& M) const;
+	double WeldGround(double X, double Z, double Step, double Out) const;   // the land kept under the welded tarmac
 	// [smooth junctions 4b] (RoadPiece's work, the ride's road kept to KeepFrom..KeepTo along, about the given origin)
 	void RoadPieceIn(int Which, int First, int Last, double KeepFrom, double KeepTo, double Ox, double Oz, RideMesh& Out) const;
 	// [road edges, Nov 30] (RoadPiece's last step, on the whole piece with its junctions: the verge band's grass takes the
