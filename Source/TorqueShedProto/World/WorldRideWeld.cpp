@@ -18,7 +18,9 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <list>
 #include <map>
@@ -42,7 +44,9 @@ constexpr double WeldStep = 0.5;       // the solve's grid (m); every second poi
 constexpr double WeldLattice = 1.0;
 constexpr int WeldSize = 32;           // a tile (m)
 constexpr double WeldPad = 13.0;       // the solve's margin round a tile (m): a difference past it has faded
-constexpr double WeldStorey = 1.2;     // sheets further apart than this in height are two storeys, not one surface
+constexpr double WeldSteepest = 0.35;  // no welded tarmac rises faster than this along the grid
+constexpr double WeldBank = 1.0;      // roads side by side, not touching, further apart than this in height have a bank between them
+constexpr double WeldStorey = 3.0;     // sheets further apart than this in height are two storeys, not one surface
 constexpr double WeldTuck = 0.02;      // a cut sheet runs on this far under the one that cuts it, so no hairline shows
 constexpr double WeldCell = 4.0;       // the triangles' own finding grid (m)
 
@@ -387,6 +391,7 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 	if (Sheets.size() < 2) return;
 	const size_t Nn = size_t(N) * N;
 	std::vector<unsigned char> Count(Nn, 0);
+	std::vector<char> Rough(Nn, 0);
 	std::vector<float> Low(Nn, 1e9f), High(Nn, -1e9f);
 	for (size_t K = 0; K < Sheets.size(); ++K)
 	{
@@ -399,6 +404,12 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 			// (a sliver's own slope means nothing)
 			const double Longest = std::fmax(std::hypot(B->X[1] - B->X[0], B->Z[1] - B->Z[0]), std::fmax(std::hypot(B->X[2] - B->X[1], B->Z[2] - B->Z[1]), std::hypot(B->X[0] - B->X[2], B->Z[0] - B->Z[2])));
 			const bool Sliver = Det < 0.1 * Longest || std::hypot(Gx, Gz) > 0.6;
+			// (a step in the sheet itself, often a sliver between the grid's points: the ones round it marked)
+			const double Stands = std::max({B->Y[0], B->Y[1], B->Y[2]}) - std::min({B->Y[0], B->Y[1], B->Y[2]});
+			if (Stands > 0.04 && std::hypot(Gx, Gz) > 0.6)
+				for (int J = std::max(0, int(std::floor((std::min({B->Z[0], B->Z[1], B->Z[2]}) - Z0) / WeldStep))); J <= std::min(N - 1, int(std::ceil((std::max({B->Z[0], B->Z[1], B->Z[2]}) - Z0) / WeldStep))); ++J)
+					for (int I = std::max(0, int(std::floor((std::min({B->X[0], B->X[1], B->X[2]}) - X0) / WeldStep))); I <= std::min(N - 1, int(std::ceil((std::max({B->X[0], B->X[1], B->X[2]}) - X0) / WeldStep))); ++I)
+						Rough[size_t(J) * N + size_t(I)] = 1;
 			const int I0 = std::max(0, int(std::ceil((std::min({B->X[0], B->X[1], B->X[2]}) - X0) / WeldStep))), I1 = std::min(N - 1, int(std::floor((std::max({B->X[0], B->X[1], B->X[2]}) - X0) / WeldStep)));
 			const int J0 = std::max(0, int(std::ceil((std::min({B->Z[0], B->Z[1], B->Z[2]}) - Z0) / WeldStep))), J1 = std::min(N - 1, int(std::floor((std::max({B->Z[0], B->Z[1], B->Z[2]}) - Z0) / WeldStep)));
 			for (int J = J0; J <= J1; ++J)
@@ -414,6 +425,7 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 					if (Slot[C] >= 0 && size_t(Slot[C]) < S.At.size() && S.At[size_t(Slot[C])] == int(C))
 					{
 						const size_t Q = size_t(Slot[C]);
+						if (std::fabs(Y - S.H[Q]) > 0.03f) Rough[C] = 1;   // (the sheet lies over itself there)
 						if (Y < S.H[Q]) { S.H[Q] = Y; if (!Sliver) { S.Gx[Q] = float(Gx); S.Gz[Q] = float(Gz); } }   // (a decal in the road's own colour lies on it: the road is the lowest)
 						continue;
 					}
@@ -534,6 +546,34 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 	}
 	std::vector<float> D(Nn, 0.0f);
 	std::vector<char> Bars(Nn, 0);
+	// (two roads side by side with a bank or a wall between them: each left at its own height by it)
+	for (int J = 0; J < N; ++J)
+		for (int I = 0; I < N; ++I)
+		{
+			const size_t C = size_t(J) * N + size_t(I);
+			if (Ws[C] <= 0.0) continue;
+			static constexpr int Ways[8][2] = {{1, 0}, {0, 1}, {1, 1}, {1, -1}, {2, 1}, {1, 2}, {2, -1}, {1, -2}};
+			for (const auto& Way : Ways)
+				for (int Far = 1; Far <= 3; ++Far)
+				{
+					const int Ni = I + Way[0] * Far, Nj = J + Way[1] * Far;
+					const double Off = std::hypot(Way[0], Way[1]) * Far * WeldStep;
+					if (Ni < 0 || Nj < 0 || Ni >= N || Nj >= N || Off > 1.6) break;
+					const size_t Q = size_t(Nj) * N + size_t(Ni);
+					if (Ws[Q] <= 0.0 || std::fabs(Sum[Q] - Sum[C]) < WeldBank + 0.3 * Off) continue;
+					bool Gap = false;
+					for (int K = 1; K < 2 * Far * std::max(Way[0], std::abs(Way[1])) && !Gap; ++K)
+					{
+						const double T = double(K) / (2.0 * Far * std::max(Way[0], std::abs(Way[1])));
+						Gap = Ws[size_t(std::lround(J + T * (Nj - J))) * N + size_t(std::lround(I + T * (Ni - I)))] <= 0.0;
+					}
+					if (!Gap) break;
+					for (const std::pair<int, int>& At : {std::pair<int, int>(I, J), std::pair<int, int>(Ni, Nj)})
+						for (int Dj = -2; Dj <= 2; ++Dj)
+							for (int Di = -2; Di <= 2; ++Di)
+								if (At.first + Di >= 0 && At.second + Dj >= 0 && At.first + Di < N && At.second + Dj < N) Bars[size_t((At.second + Dj) * N + At.first + Di)] = 1;
+				}
+		}
 	if (Differ)
 	{
 		// (near two storeys: left as they are)
@@ -597,6 +637,58 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 				Most = std::fmax(Most, std::fabs(Step));
 			}
 			if (Most < 2e-4f) break;
+		}
+	}
+	// No tarmac steeper than any road is: where two roads' heights are far apart close by (a lane off a hillside, met by
+	// the road below), or a road's own heights jump, the rise is let out along them till none is over WeldSteepest, the
+	// lighter road giving more. (each pair of points side by side set right in turn, there and back)
+	std::vector<char> Eased(Nn, 0);
+	{
+		const float Limit = float(WeldSteepest * WeldStep);
+		const auto Held = [&](size_t C) { return !Known[C]; };
+		std::vector<float> F(Nn, 0.0f), Give(Nn, 0.0f);
+		for (size_t C = 0; C < Nn; ++C) if (!Held(C)) { F[C] = float(Sum[C]) + D[C]; Give[C] = Bars[C] ? 0.0f : Ws[C] > 0.0 ? float(1.0 / (0.3 + Stiff[C])) : 12.0f; }
+		std::vector<std::pair<int, int>> Links;
+		bool Any = false;
+		for (int J = 0; J < N; ++J)
+			for (int I = 0; I < N; ++I)
+			{
+				const size_t C = size_t(J) * N + size_t(I);
+				if (Held(C)) continue;
+				for (int A = 0; A < 2; ++A)
+				{
+					if (A == 0 ? I + 1 >= N : J + 1 >= N) continue;
+					const size_t Nx = A == 0 ? C + 1 : C + size_t(N);
+					if (Held(Nx) || (Bars[C] && Bars[Nx])) continue;
+					Links.emplace_back(int(C), int(Nx));
+					Any = Any || std::fabs(F[Nx] - F[C]) > Limit + 0.005f;
+				}
+			}
+		if (Any)
+		{
+			const auto Set = [&](const std::pair<int, int>& L)
+			{
+				const size_t A = size_t(L.first), B = size_t(L.second);
+				const float Rises = F[B] - F[A], Past = std::fabs(Rises) - Limit;
+				if (Past <= 0.0f) return 0.0f;
+				const float Move = (Rises > 0.0f ? Past : -Past) / (Give[A] + Give[B]);
+				F[A] += Move * Give[A]; F[B] -= Move * Give[B];
+				return Past;
+			};
+			for (int Pass = 0; Pass < 80; ++Pass)
+			{
+				float Most = 0.0f;
+				for (const auto& L : Links) Most = std::fmax(Most, Set(L));
+				for (auto L = Links.rbegin(); L != Links.rend(); ++L) Set(*L);
+				if (Most < 0.01f) break;
+			}
+			for (size_t C = 0; C < Nn; ++C)
+			{
+				if (Held(C)) continue;
+				const float Was = float(Sum[C]) + D[C];
+				if (std::fabs(F[C] - Was) > 0.01f) Eased[C] = 1;
+				D[C] += F[C] - Was;
+			}
 		}
 	}
 	// [corners] The corners between the roads rounded, and notches and slivers of ground between them closed, the same
@@ -667,6 +759,8 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 						const int Ni = I + (Q == 0) - (Q == 1), Nj = J + (Q == 2) - (Q == 3);
 						if (Ni < 0 || Nj < 0 || Ni >= N || Nj >= N) continue;
 						const size_t C = size_t(Nj) * N + size_t(Ni);
+						// (between two roads one well over the other: a bank or a wall, not a corner)
+						if (Known[C] && Known[size_t(Comp[K])] && std::fabs((Sum[C] + D[C]) - (Sum[size_t(Comp[K])] + D[size_t(Comp[K])])) > 0.45) Good = false;
 						if (Seen[C] || Under[C] != nullptr || Off[C] >= Radius || Dc[C] <= Radius) continue;
 						Seen[C] = 1;
 						Comp.push_back(int(C));
@@ -805,7 +899,15 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 	const int Two = int(std::lround(WeldLattice / WeldStep));
 	std::vector<char> Hot(Nn, 0);
 	for (size_t C = 0; C < Nn; ++C)
-		Hot[C] = Known[C] && !Bars[C] && (Count[C] > 1 && High[C] - Low[C] > 0.004f) ? 1 : 0;
+		Hot[C] = Known[C] && !Bars[C] && ((Count[C] > 1 && High[C] - Low[C] > 0.004f) || ((Eased[C] || Rough[C]) && Ws[C] > 0.0)) ? 1 : 0;
+	// (and where what a road is moved by changes fast: one road's end butted on another's side, not over it)
+	for (int J = 0; J + 1 < N; ++J)
+		for (int I = 0; I + 1 < N; ++I)
+		{
+			const size_t C = size_t(J) * N + size_t(I);
+			for (const size_t Nx : {C + 1, C + size_t(N)})
+				if (Ws[C] > 0.0 && Ws[Nx] > 0.0 && !Bars[C] && !Bars[Nx] && std::fabs(D[Nx] - D[C]) > 0.05f) Hot[C] = Hot[Nx] = 1;
+		}
 	// (one block more all round than the tile's own, so its edge's points are settled as its neighbour settles them)
 	const int En = Ln + 4;
 	std::vector<float> Es(size_t(En) * En, 0.0f), Ed(size_t(En) * En, 0.0f), Eh(size_t(En) * En, 0.0f);
@@ -823,6 +925,25 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 					if (Hot[size_t((Gj + Dj) * N + Gi + Di)]) Best = std::fmin(Best, std::hypot(Di, Dj) * WeldStep);
 			Es[L] = float(std::clamp((2.0 - Best) / 0.5, 0.0, 1.0));
 		}
+#if !defined(_MSC_VER)
+	// (WELD_AT=x,z: the grid's workings 4 m round a place)
+	if (const char* Spot = std::getenv("WELD_AT"))
+	{
+		double Sx = 0.0, Sz = 0.0;
+		if (std::sscanf(Spot, "%lf,%lf", &Sx, &Sz) == 2 && int(std::floor(Sx / WeldSize)) == Ti && int(std::floor(Sz / WeldSize)) == Tj)
+		{
+			const int Ci = int(std::lround((Sx - X0) / WeldStep)), Cj = int(std::lround((Sz - Z0) / WeldStep));
+			for (int J = Cj - 6; J <= Cj + 6; ++J)
+				for (int I = Ci - 6; I <= Ci + 6; ++I)
+				{
+					if (I < 0 || J < 0 || I >= N || J >= N) continue;
+					const size_t C = size_t(J) * N + size_t(I);
+					std::printf("weldat %.1f %.1f: n %d low %.2f high %.2f set %.2f %s%s%s%s%s\n", X0 + I * WeldStep - Sx, Z0 + J * WeldStep - Sz, int(Count[C]), double(Low[C]), double(High[C]), Sum[C] + D[C],
+						Bars[C] ? "bar " : "", Eased[C] ? "eased " : "", Rough[C] ? "rough " : "", Hot[C] ? "hot " : "", Storey[C] ? "storey" : "");
+				}
+		}
+	}
+#endif
 	std::vector<float> Snapped = Ed, Level = Eh;
 	Out.Fine.assign(size_t(WeldSize / 2) * size_t(WeldSize / 2), 0);
 	for (int Bj = 0; Bj + 2 < En; Bj += 2)
@@ -1068,13 +1189,17 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 		const bool Upper = Fx + Fz <= 1.0;
 		const double Wt[4] = {Upper ? 1.0 - Fx - Fz : 0.0, Upper ? Fx : 1.0 - Fz, Upper ? Fz : 1.0 - Fx, Upper ? 0.0 : Fx + Fz - 1.0};
 		Sampled Out;
+		const WeldTile* Ts[4] = {nullptr, nullptr, nullptr, nullptr};
+		size_t Ls[4] = {0, 0, 0, 0};
+		for (int K = 0; K < 4; ++K)
+			if (Wt[K] <= 0.0 || !Node(I + (K & 1), J + (K >> 1), Ts[K], Ls[K])) Ts[K] = nullptr;
 		for (int K = 0; K < 4; ++K)
 		{
-			if (Wt[K] <= 0.0) continue;
-			const WeldTile* T = nullptr;
-			size_t L = 0;
-			if (!Node(I + (K & 1), J + (K >> 1), T, L)) continue;
-			Out.H += Wt[K] * T->H[L]; Out.D += Wt[K] * T->D[L]; Out.S += Wt[K] * T->S[L]; Out.Gx += Wt[K] * T->Gx[L]; Out.Gz += Wt[K] * T->Gz[L];
+			if (Ts[K] == nullptr) continue;
+			const WeldTile* T = Ts[K];
+			const size_t L = Ls[K];
+			const double W = Wt[K];
+			Out.H += W * T->H[L]; Out.D += W * T->D[L]; Out.S += W * T->S[L]; Out.Gx += W * T->Gx[L]; Out.Gz += W * T->Gz[L];
 		}
 		return Out;
 	};
@@ -1114,20 +1239,38 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 			Covers.push_back({&B, T.second->FillKey, 500.0});
 		}
 	// A sheet's own height at a point (its lowest there; within 3 cm of its edge too), false off it.
+	struct OwnTri { double X0, X1, Z0, Z1, Ax, Az, Ay, Ux, Uz, Vx, Vz, Y1, Y2, Slack; long long Id; };
+	std::vector<OwnTri> OwnTris;
+	std::unordered_map<long long, std::vector<int>> OwnCells;   // (by the 2 m square: asked for every point drawn)
+	for (const Cover& Cv : Covers)
+	{
+		if (OwnIds.count(Cv.Id) == 0 && (Cv.Id & 7) != WeldFill) continue;
+		const BaseTri& B = *Cv.B;
+		const double Det = (B.X[1] - B.X[0]) * (B.Z[2] - B.Z[0]) - (B.X[2] - B.X[0]) * (B.Z[1] - B.Z[0]);
+		const double Slack = 0.03 * std::fmax(std::hypot(B.X[1] - B.X[0], B.Z[1] - B.Z[0]), std::hypot(B.X[2] - B.X[0], B.Z[2] - B.Z[0])) / Det;
+		OwnTri O;
+		O.X0 = std::min({B.X[0], B.X[1], B.X[2]}) - 0.1; O.X1 = std::max({B.X[0], B.X[1], B.X[2]}) + 0.1;
+		O.Z0 = std::min({B.Z[0], B.Z[1], B.Z[2]}) - 0.1; O.Z1 = std::max({B.Z[0], B.Z[1], B.Z[2]}) + 0.1;
+		O.Ax = B.X[0]; O.Az = B.Z[0]; O.Ay = B.Y[0]; O.Y1 = B.Y[1] - B.Y[0]; O.Y2 = B.Y[2] - B.Y[0];
+		O.Ux = (B.Z[2] - B.Z[0]) / Det; O.Uz = -(B.X[2] - B.X[0]) / Det; O.Vx = -(B.Z[1] - B.Z[0]) / Det; O.Vz = (B.X[1] - B.X[0]) / Det;
+		O.Slack = Slack; O.Id = Cv.Id;
+		for (long long Cj = static_cast<long long>(std::floor(O.Z0 / 2.0)); Cj <= static_cast<long long>(std::floor(O.Z1 / 2.0)); ++Cj)
+			for (long long Ci = static_cast<long long>(std::floor(O.X0 / 2.0)); Ci <= static_cast<long long>(std::floor(O.X1 / 2.0)); ++Ci)
+				OwnCells[CellKey(Ci, Cj)].push_back(int(OwnTris.size()));
+		OwnTris.push_back(O);
+	}
 	const auto OwnHeight = [&](long long Id, double X, double Z, double Y, double& H)
 	{
-		const auto It = Cells.find(CellKey(static_cast<long long>(std::floor(X / WeldCell)), static_cast<long long>(std::floor(Z / WeldCell))));
-		if (It == Cells.end()) return false;
+		const auto It = OwnCells.find(CellKey(static_cast<long long>(std::floor(X / 2.0)), static_cast<long long>(std::floor(Z / 2.0))));
+		if (It == OwnCells.end()) return false;
 		double Best = 1e18;
 		for (int K : It->second)
 		{
-			if (Covers[size_t(K)].Id != Id) continue;
-			const BaseTri& B = *Covers[size_t(K)].B;
-			const double Det = (B.X[1] - B.X[0]) * (B.Z[2] - B.Z[0]) - (B.X[2] - B.X[0]) * (B.Z[1] - B.Z[0]);
-			const double Slack = 0.03 * std::fmax(std::hypot(B.X[1] - B.X[0], B.Z[1] - B.Z[0]), std::hypot(B.X[2] - B.X[0], B.Z[2] - B.Z[0])) / Det;
-			const double W1 = ((X - B.X[0]) * (B.Z[2] - B.Z[0]) - (B.X[2] - B.X[0]) * (Z - B.Z[0])) / Det, W2 = ((B.X[1] - B.X[0]) * (Z - B.Z[0]) - (X - B.X[0]) * (B.Z[1] - B.Z[0])) / Det;
-			if (W1 < -Slack || W2 < -Slack || W1 + W2 > 1.0 + Slack) continue;
-			const double Yb = B.Y[0] + W1 * (B.Y[1] - B.Y[0]) + W2 * (B.Y[2] - B.Y[0]);
+			const OwnTri& O = OwnTris[size_t(K)];
+			if (X < O.X0 || X > O.X1 || Z < O.Z0 || Z > O.Z1 || O.Id != Id) continue;
+			const double Px = X - O.Ax, Pz = Z - O.Az, W1 = Px * O.Ux + Pz * O.Uz, W2 = Px * O.Vx + Pz * O.Vz;
+			if (W1 < -O.Slack || W2 < -O.Slack || W1 + W2 > 1.0 + O.Slack) continue;
+			const double Yb = O.Ay + W1 * O.Y1 + W2 * O.Y2;
 			if (std::fabs(Yb - Y) < 0.6) Best = std::fmin(Best, Yb);
 		}
 		if (Best > 1e17) return false;
@@ -1326,7 +1469,7 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 					{
 						const Sampled S = Sample(C.X, C.Z);
 						double Hs = 0.0;
-						if (S.S > 0.0 && OwnHeight(Id, C.X, C.Z, C.Y, Hs))
+						if (S.S > 0.0 && (OwnHeight(Id, C.X, C.Z, C.Y, Hs) || (Look == ELook::Base && std::fabs(S.H - C.Y) < WeldStorey && (Hs = C.Y) == C.Y)))
 						{
 							// (tarmac on the surface itself, but a hair over it for a decal in its colour: a sheet lying over itself, or
 							// standing in a wall between its own points, comes down flat; a line a little over it, a kerb as high as it is)
@@ -1490,7 +1633,13 @@ void RidePlan::RoadPieceRaw(int Which, int First, int Last, RideMesh& Out) const
 void RidePlan::RoadPiece(int Which, int First, int Last, RideMesh& Out) const
 {
 	if (!WeldsRoads()) { RoadPieceUnwelded(Which, First, Last, Out); return; }
+#if !defined(_MSC_VER)
+	const auto T0 = std::chrono::steady_clock::now();
+#endif
 	RoadPieceRaw(Which, First, Last, Out);
+#if !defined(_MSC_VER)
+	const auto T1 = std::chrono::steady_clock::now();
+#endif
 	long long Key = -1;
 	if (First % WeldPoints == 0 && Last == std::min(First + WeldPoints, int(RoadOf(Which).size()) - 1))
 	{
@@ -1501,6 +1650,10 @@ void RidePlan::RoadPiece(int Which, int First, int Last, RideMesh& Out) const
 		WeldKeep(Key, Made);
 	}
 	WeldPiece(Key, Out);
+#if !defined(_MSC_VER)
+	if (std::getenv("WELD_DBG") != nullptr)
+		std::printf("weld time %lld: made %.1f ms, welded %.1f ms\n", Key, std::chrono::duration<double, std::milli>(T1 - T0).count(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - T1).count());
+#endif
 	VergeLandColours(Out);
 }
 } // namespace TorqueWorld

@@ -8,6 +8,7 @@
 #include "HeightTiles.h"
 #include "WorldFiles.h"
 #include "WorldRideSigns.h"
+#include <deque>
 #include <map>
 #include "WorldLoad.h"
 #include "WorldRide.h"
@@ -3085,6 +3086,8 @@ int main(int Argc, char** Argv)
 			bool Meets() const { return Fold <= 0.1 && Step <= 0.5 && Over <= 1.0 && Spike < 0.5 && Hole <= 0.5 && Land <= 0.5 && Grass <= 0.5 && BadTurns == 0; }
 			double Score() const { return Fold + Step + Spike + Hole * 3.0 + Land + Grass + BadTurns * 2.0; }
 		};
+		std::map<std::pair<int, int>, RideMesh> PiecesMade;
+		std::deque<std::pair<int, int>> PiecesOrder;
 		std::vector<Fault> All;
 		// (WORLD_RIDE_JCHECK_AT=lat,lon,r: the junctions within r m of a place instead, as a teleport there lays them)
 		double AtLa = 0.0, AtLo = 0.0, AtR = 0.0;
@@ -3171,8 +3174,17 @@ int main(int Argc, char** Argv)
 					bool Close = Owner;
 					for (int I = First; I <= Last && !Close; ++I) Close = Pts[size_t(I)].At.DistanceTo(C) < Reach + 20.0;
 					if (!Close) continue;
-					RideMesh M;
-					Plan->RoadPiece(W, First, Last, M);
+					// (one piece lies by many junctions: made once, the last few hundred kept)
+					const std::pair<int, int> PieceId(W, First);
+					auto MadeIt = PiecesMade.find(PieceId);
+					if (MadeIt == PiecesMade.end())
+					{
+						if (PiecesMade.size() > 500) { PiecesMade.erase(PiecesOrder.front()); PiecesOrder.pop_front(); }
+						MadeIt = PiecesMade.emplace(PieceId, RideMesh()).first;
+						PiecesOrder.push_back(PieceId);
+						Plan->RoadPiece(W, First, Last, MadeIt->second);
+					}
+					RideMesh M = MadeIt->second;
 					// (which way round the piece's own strips are wound: most of its tarmac's area)
 					double Wound = 0.0;
 					std::vector<double> Signed(M.Idx.size() / 3, 0.0);
@@ -3227,6 +3239,7 @@ int main(int Argc, char** Argv)
 						if (Tar && std::hypot(Mx, Mz) < Reach && Slope > 1.0 && std::max({Y[0], Y[1], Y[2]}) - std::min({Y[0], Y[1], Y[2]}) > 0.05 && (std::getenv("JSPIKE_OLD") || Slope * Narrow > 0.08))
 						{
 							F.Spike += 1.0;
+							if (Only >= 0 && F.Spike < 1.5) std::printf("jspike round %.2f %.2f\n", C.X, C.Z);
 							if (Only >= 0) std::printf("jspike road %d: (%.2f %.2f %.3f) (%.2f %.2f %.3f) (%.2f %.2f %.3f)\n", W, X[0], Z[0], Y[0], X[1], Z[1], Y[1], X[2], Z[2], Y[2]);
 						}
 						// (its cells)
