@@ -46,7 +46,8 @@ constexpr int WeldSize = 32;           // a tile (m)
 constexpr double WeldPad = 13.0;       // the solve's margin round a tile (m): a difference past it has faded
 constexpr double WeldSteepest = 0.35;  // no welded tarmac rises faster than this along the grid
 constexpr double WeldBank = 1.0;      // roads side by side, not touching, further apart than this in height have a bank between them
-constexpr double WeldStorey = 3.0;     // sheets further apart than this in height are two storeys, not one surface
+constexpr double WeldStorey = 4.5;     // sheets further apart than this in height are two storeys, not one surface
+constexpr double WeldDeck = 2.0;       // (by a bridge or a tunnel: this far)
 constexpr double PaintTuck = 0.35;    // paint runs on this far over another road's edge: a give-way line along it kept whole
 constexpr double WeldTuck = 0.02;      // a cut sheet runs on this far under the one that cuts it, so no hairline shows
 constexpr double WeldCell = 4.0;       // the triangles' own finding grid (m)
@@ -130,6 +131,7 @@ struct RidePlan::WeldTile
 	std::vector<BaseTri> Fill;
 	struct Out3 { double X[3], Z[3], Y[3], Ex[3], Ez[3], Lift[3]; int Look = 0; };   // (E, Y: the edge it goes out from, unwelded; Look: 0 grass, 1 kerb, 2 pavement)
 	std::vector<Out3> Verge;
+	double Apart = WeldStorey;      // sheets further apart than this here are two storeys
 	long long FillKey = 0, Owner = -1;
 };
 
@@ -344,10 +346,12 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 		for (int C = 0; C * WeldPoints < int(Pts.size()) - 1; ++C)
 		{
 			bool Close = false;
-			for (int I = C * WeldPoints; I <= std::min((C + 1) * WeldPoints, int(Pts.size()) - 1) && !Close; ++I)
+			for (int I = C * WeldPoints; I <= std::min((C + 1) * WeldPoints, int(Pts.size()) - 1) ; ++I)
 			{
+				if (Close && Out.Apart < WeldStorey) break;
 				const P2& P = Pts[size_t(I)].At;
-				Close = P.X > X0 - 20.0 && P.X < X1 + 20.0 && P.Z > Z0 - 20.0 && P.Z < Z1 + 20.0;
+				if ((Pts[size_t(I)].Bridge || Pts[size_t(I)].Tunnel) && P.X > X0 && P.X < X1 && P.Z > Z0 && P.Z < Z1) Out.Apart = WeldDeck;
+				Close = Close || (P.X > X0 - 20.0 && P.X < X1 + 20.0 && P.Z > Z0 - 20.0 && P.Z < Z1 + 20.0);
 			}
 			if (Close) Pieces.emplace_back(W, C);
 			Lies = Lies || Close;
@@ -587,7 +591,7 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 			const size_t C = size_t(J) * N + size_t(I);
 			if (Count[C] < 2) continue;
 			if (I >= Skip && J >= Skip && I < N - Skip && J < N - Skip) Out.Two = true;
-			if (High[C] - Low[C] > float(WeldStorey)) Storey[C] = 1;
+			if (High[C] - Low[C] > float(Out.Apart)) Storey[C] = 1;
 			else if (High[C] - Low[C] > 0.003f) Differ = true;
 		}
 	const int Ln = WeldSize + 1;
@@ -1536,6 +1540,11 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 		H = Best;
 		return true;
 	};
+	const auto ApartAt = [&](double X, double Z)
+	{
+		const auto It = Tiles.find(CellKey(int(std::floor(X / WeldSize)), int(std::floor(Z / WeldSize))));
+		return It == Tiles.end() ? WeldStorey : It->second->Apart;
+	};
 	const auto Rework = [&](RideMesh& From, bool Turf)
 	{
 		RideMesh To;
@@ -1625,7 +1634,15 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 		{
 			while (PartAt < From.Parts.size() && From.Parts[PartAt].first <= T) { Settle(); Id = From.Parts[PartAt++].second; Parts.emplace_back(uint32_t(To.Idx.size()), Id); }
 			uint32_t V[3] = {From.Idx[T], From.Idx[T + 1], From.Idx[T + 2]};
-			const ELook Look = Turf ? ELook::Soft : LookOf(&From.Col[V[0] * 3]);
+			ELook Look = Turf ? ELook::Soft : LookOf(&From.Col[V[0] * 3]);
+			// (a post in the paint's white is no paint)
+			if (Look == ELook::Line)
+			{
+				const float* Pa = &From.Pos[V[0] * 3], * Pb = &From.Pos[V[1] * 3], * Pc = &From.Pos[V[2] * 3];
+				const double Ux = Pb[0] - Pa[0], Uy = Pb[1] - Pa[1], Uz = Pb[2] - Pa[2], Vx = Pc[0] - Pa[0], Vy = Pc[1] - Pa[1], Vz = Pc[2] - Pa[2];
+				const double Nx = Uy * Vz - Uz * Vy, Ny = Uz * Vx - Ux * Vz, Nz = Ux * Vy - Uy * Vx;
+				if (Ny * Ny < 0.5 * (Nx * Nx + Ny * Ny + Nz * Nz) && std::fmax(std::fabs(Uy), std::fabs(Vy)) > 0.08) Look = ELook::Other;
+			}
 			// (tarmac folded back under itself turned face up: the game culls it, a hole)
 			if (Look == ELook::Base)
 			{
@@ -1639,6 +1656,7 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 				for (int W = 0; W < 3; ++W) P[size_t(K)].W[W] = W == K ? 1.0 : 0.0;
 			}
 			const double Px0 = std::min({P[0].X, P[1].X, P[2].X}), Px1 = std::max({P[0].X, P[1].X, P[2].X}), Pz0 = std::min({P[0].Z, P[1].Z, P[2].Z}), Pz1 = std::max({P[0].Z, P[1].Z, P[2].Z});
+			const double Apart = ApartAt(0.5 * (Px0 + Px1), 0.5 * (Pz0 + Pz1));
 			// The sheets that cut it: tarmac and paint by any that comes before its own, grass and kerbs by every one.
 			Cut.clear();
 			if (Look != ELook::Other)
@@ -1659,7 +1677,7 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 							if (std::max({B.X[0], B.X[1], B.X[2]}) < Px0 || std::min({B.X[0], B.X[1], B.X[2]}) > Px1 || std::max({B.Z[0], B.Z[1], B.Z[2]}) < Pz0 || std::min({B.Z[0], B.Z[1], B.Z[2]}) > Pz1) continue;
 							const double Ym = (P[0].Y + P[1].Y + P[2].Y) / 3.0, Yb = (B.Y[0] + B.Y[1] + B.Y[2]) / 3.0;
 							// (its height there on the other's plane, held within it)
-							if (std::fabs(Ym - Yb) > WeldStorey + 0.12 * (Length2(Px1 - Px0, Pz1 - Pz0) + Length2(B.X[1] - B.X[0], B.Z[1] - B.Z[0]))) continue;
+							if (std::fabs(Ym - Yb) > Apart + 0.12 * (Length2(Px1 - Px0, Pz1 - Pz0) + Length2(B.X[1] - B.X[0], B.Z[1] - B.Z[0]))) continue;
 							Cut.push_back(K);
 						}
 					}
@@ -1729,7 +1747,7 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 					{
 						const Sampled S = Sample(C.X, C.Z);
 						double Hs = 0.0;
-						if (S.S > 0.0 && (OwnHeight(Id, C.X, C.Z, C.Y, Hs) || ((Look == ELook::Base || Look == ELook::Line) && std::fabs(S.H - C.Y) < WeldStorey && (Hs = C.Y) == C.Y)))
+						if (S.S > 0.0 && (OwnHeight(Id, C.X, C.Z, C.Y, Hs) || (std::fabs(S.H - C.Y) < (Look == ELook::Base ? Apart : Look == ELook::Line ? 0.5 : -1.0) && (Hs = C.Y) == C.Y)))
 						{
 							// (tarmac on the surface itself, but a hair over it for a decal in its colour: a sheet lying over itself, or
 							// standing in a wall between its own points, comes down flat; a line a little over it, a kerb as high as it is)
@@ -1865,7 +1883,7 @@ double RidePlan::WeldHeight(double X, double Z, double Own) const
 		S += Wt[K] * T->S[L]; H += Wt[K] * T->S[L] * T->H[L]; D += Wt[K] * T->D[L];
 	}
 	const double Set = H + (1.0 - S) * (Own + D);
-	return std::fabs(Set - Own) < WeldStorey ? Set : Own;   // (another storey's)
+	return std::fabs(Set - Own) < T->Apart ? Set : Own;   // (another storey's)
 }
 
 double RidePlan::WeldGround(double X, double Z, double Step, double Out) const
