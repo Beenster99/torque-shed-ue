@@ -3793,7 +3793,12 @@ void ATorqueBikePawn::UpdateGhostLook()
 	// hair hidden). Mode 2 (the last GHOST_FADE s): its own materials back under a green fill
 	// (M_RideGhostFill, the overlay) that clears to nothing, so it comes back solid.
 	const double Look = Sim ? Sim->GhostLook() : 0.0;
-	const int32 Want = Look <= 0.0 ? 0 : (Look >= 1.0 ? 1 : 2);
+	// From your own saddle there is no wire: the bike fills the bottom of the view, and as bare green lines
+	// it read as a graphics fault (beenster on 178, Spean Bridge). It stays solid under a faint green tint
+	// that clears with the ghost; other views and other riders still see the wire.
+	const APlayerController* const GhostPC = Cast<APlayerController>(GetController());
+	const bool bOwnSaddle = !bOnFoot && CameraMode == 1 && GhostPC && GhostPC->IsLocalController() && GhostPC->GetViewTarget() == this;
+	const int32 Want = Look <= 0.0 ? 0 : (Look >= 1.0 && !bOwnSaddle ? 1 : 2);
 	if (Want == 0)
 	{
 		if (GhostMode != 0)
@@ -3836,7 +3841,7 @@ void ATorqueBikePawn::UpdateGhostLook()
 	if (GhostFillMid)
 	{
 		GhostFillMid->SetVectorParameterValue(TEXT("Color"), Green);
-		GhostFillMid->SetScalarParameterValue(TEXT("Opacity"), (float)(Want == 2 ? 0.9 * Look : 0.9));
+		GhostFillMid->SetScalarParameterValue(TEXT("Opacity"), (float)(Want == 2 ? (bOwnSaddle ? 0.15 : 0.9) * Look : 0.9));
 	}
 	// The wire is the wireframe, or (not made yet) the fill, see-through.
 	UMaterialInterface* WireMat = GhostMid ? (UMaterialInterface*)GhostMid : (UMaterialInterface*)GhostFillMid;
