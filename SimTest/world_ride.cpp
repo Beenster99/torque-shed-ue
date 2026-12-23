@@ -3240,7 +3240,7 @@ int main(int Argc, char** Argv)
 						{
 							F.Spike += 1.0;
 							if (Only >= 0 && F.Spike < 1.5) std::printf("jspike round %.2f %.2f\n", C.X, C.Z);
-							if (Only >= 0) std::printf("jspike road %d: (%.2f %.2f %.3f) (%.2f %.2f %.3f) (%.2f %.2f %.3f)\n", W, X[0], Z[0], Y[0], X[1], Z[1], Y[1], X[2], Z[2], Y[2]);
+							if (Only >= 0) std::printf("jspike road %d [%.3f %.3f %.3f]: (%.2f %.2f %.3f) (%.2f %.2f %.3f) (%.2f %.2f %.3f)\n", W, double(M.Col[size_t(M.Idx[T]) * 3]), double(M.Col[size_t(M.Idx[T]) * 3 + 1]), double(M.Col[size_t(M.Idx[T]) * 3 + 2]), X[0], Z[0], Y[0], X[1], Z[1], Y[1], X[2], Z[2], Y[2]);
 						}
 						// (its cells)
 						const double Tx0 = std::min({X[0], X[1], X[2]}), X1 = std::max({X[0], X[1], X[2]}), Tz0 = std::min({Z[0], Z[1], Z[2]}), Z1 = std::max({Z[0], Z[1], Z[2]});

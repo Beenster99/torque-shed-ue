@@ -571,7 +571,12 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 					for (const std::pair<int, int>& At : {std::pair<int, int>(I, J), std::pair<int, int>(Ni, Nj)})
 						for (int Dj = -2; Dj <= 2; ++Dj)
 							for (int Di = -2; Di <= 2; ++Di)
-								if (At.first + Di >= 0 && At.second + Dj >= 0 && At.first + Di < N && At.second + Dj < N) Bars[size_t((At.second + Dj) * N + At.first + Di)] = 1;
+								if (At.first + Di >= 0 && At.second + Dj >= 0 && At.first + Di < N && At.second + Dj < N)
+								{
+									// (but a step in the road itself is still evened out)
+									const size_t B = size_t((At.second + Dj) * N + At.first + Di);
+									if (Ws[B] <= 0.0 || (!Rough[B] && High[B] - Low[B] < 0.05f)) Bars[B] = 1;
+								}
 				}
 		}
 	if (Differ)
@@ -682,6 +687,28 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 				for (auto L = Links.rbegin(); L != Links.rend(); ++L) Set(*L);
 				if (Most < 0.01f) break;
 			}
+			// (the ground by a road goes with that road, whatever lies further off: ring by ring out from it)
+			std::vector<char> Ring(Nn, 0);
+			for (size_t C = 0; C < Nn; ++C) Ring[C] = Ws[C] > 0.0 ? 1 : 0;
+			for (char Out1 = 2; Out1 <= 4; ++Out1)
+				for (int J = 1; J + 1 < N; ++J)
+					for (int I = 1; I + 1 < N; ++I)
+					{
+						const size_t C = size_t(J) * N + size_t(I);
+						if (Ring[C] != 0 || !Known[C]) continue;
+						float Least = -1e9f, Most = 1e9f;
+						for (int Dj = -1; Dj <= 1; ++Dj)
+							for (int Di = -1; Di <= 1; ++Di)
+							{
+								const size_t Q = size_t((J + Dj) * N + I + Di);
+								if (Ring[Q] != Out1 - 1) continue;
+								const float Room = Limit * (Di != 0 && Dj != 0 ? 1.414f : 1.0f);
+								Least = std::fmax(Least, F[Q] - Room); Most = std::fmin(Most, F[Q] + Room);
+							}
+						if (Most > 1e8f) continue;
+						Ring[C] = Out1;
+						F[C] = Least > Most ? 0.5f * (Least + Most) : std::clamp(F[C], Least, Most);
+					}
 			for (size_t C = 0; C < Nn; ++C)
 			{
 				if (Held(C)) continue;
@@ -807,7 +834,7 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 				{
 					BaseTri B;
 					const int V[3] = {Tr == 0 ? 0 : 1, Tr == 0 ? 1 : 2, 3};
-					for (int K = 0; K < 3; ++K) { B.X[K] = X0 + (I + (V[K] == 1 || V[K] == 2 ? 2 : 0)) * WeldStep; B.Z[K] = Z0 + (J + (V[K] >= 2 ? 2 : 0)) * WeldStep; B.Y[K] = Sum[Cs[V[K]]] + D[Cs[V[K]]]; }
+					for (int K = 0; K < 3; ++K) { B.X[K] = X0 + (I + (V[K] == 1 || V[K] == 2 ? 2 : 0)) * WeldStep; B.Z[K] = Z0 + (J + (V[K] >= 2 ? 2 : 0)) * WeldStep; B.Y[K] = Sum[Cs[V[K]]]; }   // (unmoved, as every road's own: moved with them)
 					double Best = 1e18;
 					for (size_t Q : Cs) if (NearTri(Q) != nullptr && Off[Q] < Best) { Best = Off[Q]; B.Kind = NearTri(Q)->Kind; }
 					Out.Fill.push_back(B);
@@ -823,7 +850,7 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 				struct Pt { double X, Z, Y, S; };
 				Pt Q[4];
 				for (int K = 0; K < 4; ++K)
-					Q[K] = {X0 + (I + (K == 1 || K == 2)) * WeldStep, Z0 + (J + (K >= 2)) * WeldStep, Sum[C[K]] + D[C[K]], double(Shape[C[K]])};
+					Q[K] = {X0 + (I + (K == 1 || K == 2)) * WeldStep, Z0 + (J + (K >= 2)) * WeldStep, Sum[C[K]], double(Shape[C[K]])};
 				const auto Slice = [](const std::vector<Pt>& P, double At, bool Over)
 				{
 					std::vector<Pt> R;
@@ -899,7 +926,7 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 	const int Two = int(std::lround(WeldLattice / WeldStep));
 	std::vector<char> Hot(Nn, 0);
 	for (size_t C = 0; C < Nn; ++C)
-		Hot[C] = Known[C] && !Bars[C] && ((Count[C] > 1 && High[C] - Low[C] > 0.004f) || ((Eased[C] || Rough[C]) && Ws[C] > 0.0)) ? 1 : 0;
+		Hot[C] = Known[C] && !Bars[C] && ((Count[C] > 1 && High[C] - Low[C] > 0.004f) || ((Eased[C] || Rough[C]) && Ws[C] > 0.0) || Filled[C]) ? 1 : 0;
 	// (and where what a road is moved by changes fast: one road's end butted on another's side, not over it)
 	for (int J = 0; J + 1 < N; ++J)
 		for (int I = 0; I + 1 < N; ++I)
@@ -1469,7 +1496,7 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 					{
 						const Sampled S = Sample(C.X, C.Z);
 						double Hs = 0.0;
-						if (S.S > 0.0 && (OwnHeight(Id, C.X, C.Z, C.Y, Hs) || (Look == ELook::Base && std::fabs(S.H - C.Y) < WeldStorey && (Hs = C.Y) == C.Y)))
+						if (S.S > 0.0 && (OwnHeight(Id, C.X, C.Z, C.Y, Hs) || ((Look == ELook::Base || Look == ELook::Line) && std::fabs(S.H - C.Y) < WeldStorey && (Hs = C.Y) == C.Y)))
 						{
 							// (tarmac on the surface itself, but a hair over it for a decal in its colour: a sheet lying over itself, or
 							// standing in a wall between its own points, comes down flat; a line a little over it, a kerb as high as it is)
