@@ -817,7 +817,7 @@ public:
 	void RoadPiece(int Which, int First, int Last, RideMesh& Out) const;
 	// [junctions, opus56] The roads' tarmac welded into one surface (World/WorldRideWeld.cpp): RoadPiece is the piece as made
 	// (RoadPieceUnwelded), its overlaps with every other road cut away and what is left set to one shared height.
-	enum EWeldPart { WeldStrip = 0, WeldWhole = 1, WeldMouth = 2, WeldKnot = 3, WeldApron = 4 };
+	enum EWeldPart { WeldStrip = 0, WeldWhole = 1, WeldMouth = 2, WeldKnot = 3, WeldApron = 4, WeldFill = 5 };
 	static long long WeldPart(EWeldPart Kind, long long Of) { return Of * 8 + Kind; }
 	static constexpr int WeldPoints = 64;   // (ATorqueRideWorld's PiecePoints)
 	struct WeldRaw;
@@ -826,6 +826,7 @@ public:
 	std::shared_ptr<WeldStore> Weld;
 	void MakeWeldStore();
 	bool WeldsRoads() const;
+	static bool WeldMaking();   // (this thread is making a piece not welded yet)
 	void RoadPieceUnwelded(int Which, int First, int Last, RideMesh& Out) const;
 	void RoadPieceRaw(int Which, int First, int Last, RideMesh& Out) const;   // (with the land as the roads alone cut it)
 	void WeldRawOf(const RideMesh& M, WeldRaw& Raw) const;
@@ -834,7 +835,7 @@ public:
 	std::shared_ptr<const WeldRaw> WeldKeep(long long Key, const std::shared_ptr<const WeldRaw>& Made) const;
 	std::shared_ptr<const WeldTile> WeldTileAt(int Ti, int Tj, bool Make) const;
 	void SolveWeldTile(int Ti, int Tj, WeldTile& Out) const;
-	void WeldPiece(int Which, RideMesh& M) const;
+	void WeldPiece(long long Key, RideMesh& M) const;
 	double WeldGround(double X, double Z, double Step, double Out) const;   // the land kept under the welded tarmac
 	// [smooth junctions 4b] (RoadPiece's work, the ride's road kept to KeepFrom..KeepTo along, about the given origin)
 	void RoadPieceIn(int Which, int First, int Last, double KeepFrom, double KeepTo, double Ox, double Oz, RideMesh& Out) const;

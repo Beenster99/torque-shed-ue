@@ -3613,13 +3613,13 @@ void RidePlan::RoadPieceUnwelded(int Which, int First, int Last, RideMesh& Out) 
 					Out.Parts.emplace_back(uint32_t(Out.Idx.size()), WeldPart(WeldWhole, Ji));
 					WholePiece(Ji, Out);
 				}
-				VergeLandColours(Out);
+				if (!WeldMaking()) VergeLandColours(Out);   // (a raw piece: once it is welded)
 				return;
 			}
 		}
 	}
 	RoadPieceIn(Which, First, Last, -1e18, 1e18, std::nan(""), std::nan(""), Out);
-	VergeLandColours(Out);
+	if (!WeldMaking()) VergeLandColours(Out);   // (a raw piece: once it is welded)
 }
 
 void RidePlan::VergeLandColours(RideMesh& Out) const
