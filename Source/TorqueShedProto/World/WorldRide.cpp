@@ -3057,7 +3057,7 @@ std::shared_ptr<const RidePlan::WholeShape> RidePlan::WholeShapeOf(int Ji) const
 double RidePlan::RoadHeight(double X, double Z) const
 {
 	double Dist = 0.0, Height = 0.0, Half = 0.0, Cross = 0.0;
-	return Nearest(X, Z, Dist, Height, nullptr, &Half, nullptr, false, nullptr, &Cross) && Dist <= Half ? Height + Cross : std::nan("");
+	return Nearest(X, Z, Dist, Height, nullptr, &Half, nullptr, false, nullptr, &Cross) && Dist <= Half ? WeldHeight(X, Z, Height + Cross) : std::nan("");
 }
 
 double RidePlan::LandDrawnAt(double X, double Z, std::unordered_map<long long, double>* Cache) const

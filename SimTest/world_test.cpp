@@ -2175,7 +2175,7 @@ int main()
 				if (Plan->Ok)
 				{
 					double Gap = 0.0, Step = 0.0, Off = 0.0, Under = 0.0, Kink = 0.0;
-					int OnRoad = 0;
+					int Welded = 0, OnRoad = 0;
 					for (size_t I = 0; I < Plan->Road.size(); ++I)
 					{
 						const RoadPoint& P = Plan->Road[I];
@@ -2194,8 +2194,10 @@ int main()
 								Kink = std::fmax(Kink, 4.0 * std::fabs((Plan->Road[I + 1].Height - P.Height) / D1 - (P.Height - Plan->Road[I - 1].Height) / D0));
 						}
 						Off = std::fmax(Off, std::fabs(P.Height - Plan->Land->Height(P.At.X, P.At.Z)));
-						const double Rh = Plan->RoadHeight(P.At.X, P.At.Z);
+						double Rh = Plan->RoadHeight(P.At.X, P.At.Z);
 						if (!std::isnan(Rh) && std::fabs(Rh - P.Height) < 0.05) ++OnRoad;
+						// (by a junction it is read back as welded to the other roads there: moved from its own by some, not far)
+						else if (!std::isnan(Rh) && RidePlan::WholeJunctions && std::fabs(Rh - P.Height) < 0.6) { ++Welded; Rh = P.Height; }
 						// ([smooth junctions] by a junction built whole the land is kept under the lowest of the tarmac near (its
 						// piece, a mouth's two roads, 30 cm under the lower), so with junctions built whole it may lie lower under
 						// the ride's road, by 80 cm at most, never higher)
@@ -2210,7 +2212,7 @@ int main()
 					std::printf("      the ride's road: %d points, %.2f m apart at most, steepest %.3f, sharpest crest %.3f m, %.2f m off the land at most\n",
 						int(Plan->Road.size()), Gap, Step, Kink, Off);
 					Check(Gap <= 4.0 + 1e-6 && Step < 0.35 && Kink < 0.08 && Off < 6.0, "its points are 4 m apart at most, its height smooth, and never far off the land");
-					Check(OnRoad == int(Plan->Road.size()) && Under < 0.02, "the road's height is read back along its middle, and the ground lies just under it");
+					Check(OnRoad + Welded == int(Plan->Road.size()) && Welded * 20 < int(Plan->Road.size()) && Under < 0.02, "the road's height is read back along its middle, and the ground lies just under it");
 					// Away from the road the ground is the land's own; beside it, the road's bench.
 					const RoadPoint& Mid = Plan->Road[Plan->Road.size() / 2];
 					const RoadPoint& Nx = Plan->Road[Plan->Road.size() / 2 + 1];

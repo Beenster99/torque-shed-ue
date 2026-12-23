@@ -47,6 +47,7 @@ constexpr double WeldPad = 13.0;       // the solve's margin round a tile (m): a
 constexpr double WeldSteepest = 0.35;  // no welded tarmac rises faster than this along the grid
 constexpr double WeldBank = 1.0;      // roads side by side, not touching, further apart than this in height have a bank between them
 constexpr double WeldStorey = 3.0;     // sheets further apart than this in height are two storeys, not one surface
+constexpr double PaintTuck = 0.35;    // paint runs on this far over another road's edge: a give-way line along it kept whole
 constexpr double WeldTuck = 0.02;      // a cut sheet runs on this far under the one that cuts it, so no hairline shows
 constexpr double WeldCell = 4.0;       // the triangles' own finding grid (m)
 
@@ -109,6 +110,7 @@ struct RidePlan::WeldRaw
 	std::vector<long long> Parts;   // each sheet's id (WeldPart)
 	std::vector<double> Gives;      // how stiff it is: a stiff sheet keeps its height, the rest come to it
 	std::vector<double> Rank;       // which comes first (the lowest covers the rest)
+	std::vector<std::array<float, 2>> Paved;   // where its pavements lie (the middle of each of their triangles)
 	double X0 = 1e18, Z0 = 1e18, X1 = -1e18, Z1 = -1e18;
 };
 
@@ -123,10 +125,10 @@ struct RidePlan::WeldTile
 	std::vector<float> H, D, S, Gx, Gz;
 	std::vector<char> On, Fine;
 	std::vector<std::shared_ptr<const WeldRaw>> Round;   // the pieces whose tarmac reaches it
-	// The corners between its roads rounded (FillCorners): their tarmac, and the verge round it (Verge: three corners, by
-	// how far out each is, 0 the tarmac's edge, 1 the ground), and the road piece they are drawn with.
+	// The corners between its roads rounded (FillCorners): their tarmac, and the verge round it (Verge: three corners,
+	// Lift: how far out each is on grass, 0 the tarmac's edge, 1 the ground, or how high it stands on a kerb), and the road piece they are drawn with.
 	std::vector<BaseTri> Fill;
-	struct Out3 { double X[3], Z[3], Y[3], Far[3]; };
+	struct Out3 { double X[3], Z[3], Y[3], Ex[3], Ez[3], Lift[3]; int Look = 0; };   // (E, Y: the edge it goes out from, unwelded; Look: 0 grass, 1 kerb, 2 pavement)
 	std::vector<Out3> Verge;
 	long long FillKey = 0, Owner = -1;
 };
@@ -139,11 +141,13 @@ bool WeldTouches(const BaseTri& B, int Ti, int Tj)
 	return std::max({B.X[0], B.X[1], B.X[2]}) + 2.5 >= double(Ti) * WeldSize && std::min({B.X[0], B.X[1], B.X[2]}) - 2.5 < double(Ti + 1) * WeldSize
 		&& std::max({B.Z[0], B.Z[1], B.Z[2]}) + 2.5 >= double(Tj) * WeldSize && std::min({B.Z[0], B.Z[1], B.Z[2]}) - 2.5 < double(Tj + 1) * WeldSize;
 }
+// (std::hypot guards against overflow, at four times the cost)
+inline double Length2(double X, double Z) { return std::sqrt(X * X + Z * Z); }
 double ToSeg(double Px, double Pz, double Ax, double Az, double Bx, double Bz)
 {
 	const double Dx = Bx - Ax, Dz = Bz - Az, L2 = Dx * Dx + Dz * Dz;
 	const double T = L2 > 1e-12 ? std::clamp(((Px - Ax) * Dx + (Pz - Az) * Dz) / L2, 0.0, 1.0) : 0.0;
-	return std::hypot(Px - Ax - T * Dx, Pz - Az - T * Dz);
+	return Length2(Px - Ax - T * Dx, Pz - Az - T * Dz);
 }
 double ToTri(double Px, double Pz, const BaseTri& B)
 {
@@ -154,15 +158,15 @@ double ToTri(double Px, double Pz, const BaseTri& B)
 	return std::fmin(ToSeg(Px, Pz, B.X[0], B.Z[0], B.X[1], B.Z[1]), std::fmin(ToSeg(Px, Pz, B.X[1], B.Z[1], B.X[2], B.Z[2]), ToSeg(Px, Pz, B.X[2], B.Z[2], B.X[0], B.Z[0])));
 }
 // How far each point of an N by N grid is from the nearest of some things, each point trying its neighbours' nearest
-// (two sweeps down and two back): D and What set at the points beside them to start with.
+// (two sweeps down and two back), those within Most: D and What set at the points beside them to start with.
 template <class T, class F>
-void Spread(int N, std::vector<float>& D, std::vector<T>& What, const T& None, const F& DistOf)
+void Spread(int N, std::vector<float>& D, std::vector<T>& What, const T& None, float Most, const F& DistOf)
 {
 	const auto Try = [&](int I, int J, int Di, int Dj)
 	{
 		if (I + Di < 0 || J + Dj < 0 || I + Di >= N || J + Dj >= N) return;
 		const size_t C = size_t(J) * N + size_t(I), Q = size_t(J + Dj) * N + size_t(I + Di);
-		if (What[Q] == None || What[Q] == What[C]) return;
+		if (D[Q] > Most || D[C] <= 0.0f || What[Q] == None || What[Q] == What[C]) return;   // (no further than Most from it)
 		const float Dq = float(DistOf(I, J, What[Q]));
 		if (Dq < D[C]) { D[C] = Dq; What[C] = What[Q]; }
 	};
@@ -200,7 +204,13 @@ void RidePlan::WeldRawOf(const RideMesh& M, WeldRaw& Raw) const
 	{
 		while (At < M.Parts.size() && M.Parts[At].first <= T) Id = M.Parts[At++].second;
 		const float* C = &M.Col[size_t(M.Idx[T]) * 3];
-		if (LookOf(C) != ELook::Base) continue;
+		if (LookOf(C) != ELook::Base)
+		{
+			if (Like(C, 0.12f, 0.118f, 0.11f))
+				Raw.Paved.push_back({float(M.OriginX + (double(M.Pos[size_t(M.Idx[T]) * 3]) + double(M.Pos[size_t(M.Idx[T + 1]) * 3]) + double(M.Pos[size_t(M.Idx[T + 2]) * 3])) / 3.0),
+					float(M.OriginZ + (double(M.Pos[size_t(M.Idx[T]) * 3 + 2]) + double(M.Pos[size_t(M.Idx[T + 1]) * 3 + 2]) + double(M.Pos[size_t(M.Idx[T + 2]) * 3 + 2])) / 3.0)});
+			continue;
+		}
 		BaseTri B;
 		B.Kind = SurfaceOf(C);
 		for (int K = 0; K < 3; ++K)
@@ -299,7 +309,13 @@ std::shared_ptr<const RidePlan::WeldTile> RidePlan::WeldTileAt(int Ti, int Tj, b
 	}
 	if (!Make) return nullptr;
 	const std::shared_ptr<WeldTile> Made = std::make_shared<WeldTile>();
+#if !defined(_MSC_VER)
+	const auto T0 = std::chrono::steady_clock::now();
+#endif
 	SolveWeldTile(Ti, Tj, *Made);
+#if !defined(_MSC_VER)
+	if (std::getenv("WELD_DBG") != nullptr) std::printf("weld solve %d %d: %.1f ms, %s\n", Ti, Tj, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - T0).count(), Made->H.empty() ? "nothing" : "welded");
+#endif
 	std::lock_guard<std::mutex> Hold(Weld->Lock);
 	const auto It = Weld->Tiles.find(Key);
 	if (It != Weld->Tiles.end()) return It->second.Tile;
@@ -388,6 +404,94 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 			if (Out.Owner < 0 && WeldTouches(B, Ti, Tj)) Out.Owner = static_cast<long long>(P.first) * 4096 + P.second;
 		}
 	}
+	// Roads left undrawn between two pieces (a short road inside a junction, cut away by both): their own strips there
+	// again, as sheets that give way to any other, their tarmac drawn with the corners (Missed: how far in from its edge).
+	const size_t Nn0 = size_t(N) * N;
+	std::vector<float> Missed(Nn0, -9.0f);
+	std::vector<std::vector<BaseTri>> Laid;
+	bool Misses = false;
+	if (Sheets.size() >= 2 && !CornersOld)
+	{
+		std::vector<char> Has(Nn0, 0);
+		for (size_t K = 0; K < Of.size(); ++K)
+			for (const BaseTri* B : Of[K])
+			{
+				const int I0 = std::max(0, int(std::floor((std::min({B->X[0], B->X[1], B->X[2]}) - X0) / WeldStep))), I1 = std::min(N - 1, int(std::ceil((std::max({B->X[0], B->X[1], B->X[2]}) - X0) / WeldStep)));
+				const int J0 = std::max(0, int(std::floor((std::min({B->Z[0], B->Z[1], B->Z[2]}) - Z0) / WeldStep))), J1 = std::min(N - 1, int(std::ceil((std::max({B->Z[0], B->Z[1], B->Z[2]}) - Z0) / WeldStep)));
+				for (int J = J0; J <= J1; ++J)
+					for (int I = I0; I <= I1; ++I)
+						if (Has[size_t(J) * N + size_t(I)] == 0 && ToTri(X0 + I * WeldStep, Z0 + J * WeldStep, *B) < 0.36) Has[size_t(J) * N + size_t(I)] = 1;
+			}
+		for (int W : Roads)
+		{
+			const std::vector<RoadPoint>& Pts = RoadOf(W);
+			const SideRoad* Sd = SideOf(W);
+			if (W == 0 || Sd == nullptr || Pts.size() < 2) continue;
+			// (a roundabout's own stretch of road is drawn as the roundabout, its laid line cutting across the island)
+			bool OfRing = false;
+			for (size_t Rg = 0; Rg < RoadRings.size() && !OfRing; ++Rg)
+				if (RoadRings[Rg].Mid.DistanceTo(P2((X0 + X1) * 0.5, (Z0 + Z1) * 0.5)) < RoadRings[Rg].Radius + 90.0)
+					OfRing = std::find(RoadRings[Rg].Edges.begin(), RoadRings[Rg].Edges.end(), Sd->Edge) != RoadRings[Rg].Edges.end();
+			if (OfRing) continue;
+			for (size_t K = 0; K + 1 < Pts.size(); ++K)
+			{
+				const RoadPoint& A = Pts[K];
+				const RoadPoint& B = Pts[K + 1];
+				if (A.Bridge || B.Bridge || A.Tunnel || B.Tunnel) continue;
+				if (std::max(A.At.X, B.At.X) < X0 || std::min(A.At.X, B.At.X) > X1 || std::max(A.At.Z, B.At.Z) < Z0 || std::min(A.At.Z, B.At.Z) > Z1) continue;
+				const double Long = A.At.DistanceTo(B.At);
+				if (Long < 1e-6) continue;
+				const P2 Dir = (B.At - A.At) * (1.0 / Long), Right(-Dir.Z, Dir.X);
+				double T0 = -1.0;
+				const int Steps = std::max(1, int(std::ceil(Long / 0.5)));
+				for (int S = 0; S <= Steps; ++S)
+				{
+					const double T = Long * S / Steps;
+					const P2 P = A.At + Dir * T;
+					const int I = int(std::lround((P.X - X0) / WeldStep)), J = int(std::lround((P.Z - Z0) / WeldStep));
+					const bool Bare = I >= 0 && J >= 0 && I < N && J < N && Has[size_t(J) * N + size_t(I)] == 0;
+					if (Bare && T0 < 0.0) T0 = T;
+					if (T0 < 0.0 || (Bare && S < Steps)) continue;
+					// (a bare stretch, T0 to T: its strip, 1.2 m on at each end under what it meets)
+					const double Ta = T0 - 1.2, Tb = T + 1.2;
+					T0 = -1.0;
+					const double Half = std::fmax(1.2, std::fmin(A.Half, B.Half));
+					const auto High1 = [&](double At) { return A.Height + (B.Height - A.Height) * At / Long; };
+					const P2 Ca = A.At + Dir * Ta, Cb = A.At + Dir * Tb;
+					const P2 Q[4] = {Ca - Right * Half, Ca + Right * Half, Cb + Right * Half, Cb - Right * Half};
+					const double Y[4] = {High1(Ta), High1(Ta), High1(Tb), High1(Tb)};
+					if (!Misses) Laid.emplace_back();
+					Misses = true;
+					for (int Tr = 0; Tr < 2; ++Tr)
+					{
+						const int V[3] = {0, Tr == 0 ? 1 : 2, Tr == 0 ? 2 : 3};
+						BaseTri L;
+						for (int M = 0; M < 3; ++M) { L.X[M] = Q[V[M]].X; L.Z[M] = Q[V[M]].Z; L.Y[M] = Y[V[M]]; }
+						const double Area2 = (L.X[1] - L.X[0]) * (L.Z[2] - L.Z[0]) - (L.X[2] - L.X[0]) * (L.Z[1] - L.Z[0]);
+						if (Area2 < 0.0) { std::swap(L.X[1], L.X[2]); std::swap(L.Z[1], L.Z[2]); std::swap(L.Y[1], L.Y[2]); }
+						Laid.back().push_back(L);
+					}
+					for (int Gj = 0; Gj < N; ++Gj)
+						for (int Gi = 0; Gi < N; ++Gi)
+						{
+							const double Gx1 = X0 + Gi * WeldStep, Gz1 = Z0 + Gj * WeldStep;
+							if (std::fabs(Gx1 - 0.5 * (Ca.X + Cb.X)) > Long + Half + 4.0 || std::fabs(Gz1 - 0.5 * (Ca.Z + Cb.Z)) > Long + Half + 4.0) continue;
+							float& Mi = Missed[size_t(Gj) * N + size_t(Gi)];
+							Mi = std::fmax(Mi, float(Half - ToSeg(Gx1, Gz1, Ca.X, Ca.Z, Cb.X, Cb.Z)));
+						}
+				}
+			}
+		}
+		if (Misses)
+		{
+			Sheet S;
+			S.Id = WeldPart(WeldFill, 0);
+			S.Gives = 0.15;
+			Sheets.push_back(S);
+			Of.emplace_back();
+			for (const BaseTri& B : Laid.back()) Of.back().push_back(&B);
+		}
+	}
 	if (Sheets.size() < 2) return;
 	const size_t Nn = size_t(N) * N;
 	std::vector<unsigned char> Count(Nn, 0);
@@ -402,11 +506,11 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 			const double Gx = ((B->Y[1] - B->Y[0]) * (B->Z[2] - B->Z[0]) - (B->Y[2] - B->Y[0]) * (B->Z[1] - B->Z[0])) / Det;
 			const double Gz = ((B->X[1] - B->X[0]) * (B->Y[2] - B->Y[0]) - (B->X[2] - B->X[0]) * (B->Y[1] - B->Y[0])) / Det;
 			// (a sliver's own slope means nothing)
-			const double Longest = std::fmax(std::hypot(B->X[1] - B->X[0], B->Z[1] - B->Z[0]), std::fmax(std::hypot(B->X[2] - B->X[1], B->Z[2] - B->Z[1]), std::hypot(B->X[0] - B->X[2], B->Z[0] - B->Z[2])));
-			const bool Sliver = Det < 0.1 * Longest || std::hypot(Gx, Gz) > 0.6;
+			const double Longest = std::fmax(Length2(B->X[1] - B->X[0], B->Z[1] - B->Z[0]), std::fmax(Length2(B->X[2] - B->X[1], B->Z[2] - B->Z[1]), Length2(B->X[0] - B->X[2], B->Z[0] - B->Z[2])));
+			const bool Sliver = Det < 0.1 * Longest || Length2(Gx, Gz) > 0.6;
 			// (a step in the sheet itself, often a sliver between the grid's points: the ones round it marked)
 			const double Stands = std::max({B->Y[0], B->Y[1], B->Y[2]}) - std::min({B->Y[0], B->Y[1], B->Y[2]});
-			if (Stands > 0.04 && std::hypot(Gx, Gz) > 0.6)
+			if (Stands > 0.04 && Length2(Gx, Gz) > 0.6)
 				for (int J = std::max(0, int(std::floor((std::min({B->Z[0], B->Z[1], B->Z[2]}) - Z0) / WeldStep))); J <= std::min(N - 1, int(std::ceil((std::max({B->Z[0], B->Z[1], B->Z[2]}) - Z0) / WeldStep))); ++J)
 					for (int I = std::max(0, int(std::floor((std::min({B->X[0], B->X[1], B->X[2]}) - X0) / WeldStep))); I <= std::min(N - 1, int(std::ceil((std::max({B->X[0], B->X[1], B->X[2]}) - X0) / WeldStep))); ++I)
 						Rough[size_t(J) * N + size_t(I)] = 1;
@@ -421,7 +525,7 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 					if (W1 < -1e-9 || W2 < -1e-9 || W1 + W2 > 1.0 + 1e-9) continue;
 					const float Y = float(B->Y[0] + W1 * (B->Y[1] - B->Y[0]) + W2 * (B->Y[2] - B->Y[0]));
 					const size_t C = size_t(J) * N + size_t(I);
-					Under[C] = B;
+					if (S.Id != WeldPart(WeldFill, 0)) Under[C] = B;
 					if (Slot[C] >= 0 && size_t(Slot[C]) < S.At.size() && S.At[size_t(Slot[C])] == int(C))
 					{
 						const size_t Q = size_t(Slot[C]);
@@ -456,6 +560,23 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 			Low[C] = std::fmin(Low[C], S.H[Q]);
 			High[C] = std::fmax(High[C], S.H[Q]);
 		}
+	}
+	// (roads all well clear of each other, and none with a step in it: nothing to weld)
+	{
+		std::vector<int> First(Nn, -1);
+		bool Meets = false;
+		for (size_t K = 0; K < Sheets.size(); ++K)
+			for (int C : Sheets[K].At) { if (First[size_t(C)] >= 0 || Rough[size_t(C)]) Meets = true; First[size_t(C)] = int(K); }
+		for (int J = 0; J < N && !Meets; ++J)
+			for (int I = 0; I < N && !Meets; ++I)
+			{
+				const int Own1 = First[size_t(J) * N + size_t(I)];
+				if (Own1 < 0) continue;
+				for (int Dj = 0; Dj <= 4 && !Meets; ++Dj)
+					for (int Di = Dj == 0 ? 1 : -4; Di <= 4; ++Di)
+						if (I + Di >= 0 && I + Di < N && J + Dj < N && First[size_t(J + Dj) * N + size_t(I + Di)] >= 0 && First[size_t(J + Dj) * N + size_t(I + Di)] != Own1) { Meets = true; break; }
+			}
+		if (!Meets) { Out.Round.clear(); Out.Owner = -1; return; }
 	}
 	bool Differ = false;
 	std::vector<char> Storey(Nn, 0);
@@ -557,7 +678,7 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 				for (int Far = 1; Far <= 3; ++Far)
 				{
 					const int Ni = I + Way[0] * Far, Nj = J + Way[1] * Far;
-					const double Off = std::hypot(Way[0], Way[1]) * Far * WeldStep;
+					const double Off = Length2(Way[0], Way[1]) * Far * WeldStep;
 					if (Ni < 0 || Nj < 0 || Ni >= N || Nj >= N || Off > 1.6) break;
 					const size_t Q = size_t(Nj) * N + size_t(Ni);
 					if (Ws[Q] <= 0.0 || std::fabs(Sum[Q] - Sum[C]) < WeldBank + 0.3 * Off) continue;
@@ -687,6 +808,35 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 				for (auto L = Links.rbegin(); L != Links.rend(); ++L) Set(*L);
 				if (Most < 0.01f) break;
 			}
+			// (what was eased is left in flats and folds: rounded off, so a wheel rolls over it, 2 m or so either way)
+			{
+				std::vector<char> Bend(Nn, 0);
+				for (int J = 0; J < N; ++J)
+					for (int I = 0; I < N; ++I)
+					{
+						const size_t C = size_t(J) * N + size_t(I);
+						if (!(Ws[C] > 0.0) || Bars[C] || std::fabs(F[C] - float(Sum[C]) - D[C]) < 0.01f) continue;
+						for (int Dj = -3; Dj <= 3; ++Dj)
+							for (int Di = -3; Di <= 3; ++Di)
+								if (I + Di >= 0 && J + Dj >= 0 && I + Di < N && J + Dj < N) Bend[size_t((J + Dj) * N + I + Di)] = 1;
+					}
+				std::vector<float> Was(Nn, 0.0f);
+				for (int Pass = 0; Pass < 10; ++Pass)
+				{
+					Was = F;
+					for (int J = 1; J + 1 < N; ++J)
+						for (int I = 1; I + 1 < N; ++I)
+						{
+							const size_t C = size_t(J) * N + size_t(I);
+							if (!Bend[C] || !(Ws[C] > 0.0) || Bars[C]) continue;
+							// (straight across it each way, so a slope stays as it is up to the road's edge)
+							float To = 0.0f, W = 0.0f;
+							for (const size_t Step1 : {size_t(1), size_t(N)})
+								if (Ws[C - Step1] > 0.0 && Ws[C + Step1] > 0.0) { To += Was[C - Step1] + Was[C + Step1]; W += 2.0f; }
+							if (W > 0.0f) F[C] = 0.4f * Was[C] + 0.6f * To / W;
+						}
+				}
+			}
 			// (the ground by a road goes with that road, whatever lies further off: ring by ring out from it)
 			std::vector<char> Ring(Nn, 0);
 			for (size_t C = 0; C < Nn; ++C) Ring[C] = Ws[C] > 0.0 ? 1 : 0;
@@ -731,7 +881,7 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 	if (!CornersOld)
 	{
 		for (size_t C = 0; C < Nn; ++C) if (Under[C] != nullptr) Off[C] = 0.0f;
-		Spread(N, Off, Nearest1, static_cast<const BaseTri*>(nullptr), [&](int I, int J, const BaseTri* B) { return ToTri(X0 + I * WeldStep, Z0 + J * WeldStep, *B); });
+		Spread(N, Off, Nearest1, static_cast<const BaseTri*>(nullptr), 6.0f, [&](int I, int J, const BaseTri* B) { return ToTri(X0 + I * WeldStep, Z0 + J * WeldStep, *B); });
 		struct Seg { double Ax, Az, Bx, Bz; };
 		for (const double Radius : {5.0, 3.0, 1.5, 0.7})
 		{
@@ -766,7 +916,7 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 					}
 				}
 			if (Segs.empty()) continue;
-			Spread(N, Dc, Which, -1, [&](int I, int J, int Id) { const Seg& Sg = Segs[size_t(Id)]; return ToSeg(X0 + I * WeldStep, Z0 + J * WeldStep, Sg.Ax, Sg.Az, Sg.Bx, Sg.Bz); });
+			Spread(N, Dc, Which, -1, 10.0f, [&](int I, int J, int Id) { const Seg& Sg = Segs[size_t(Id)]; return ToSeg(X0 + I * WeldStep, Z0 + J * WeldStep, Sg.Ax, Sg.Az, Sg.Bx, Sg.Bz); });
 			const double Far = Radius * (Radius > 2.0 ? 1.75 : 2.6);
 			std::vector<char> Seen(Nn, 0);
 			for (size_t Start = 0; Start < Nn; ++Start)
@@ -812,8 +962,62 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 			}
 		}
 	}
+	// (the undrawn roads' strips)
+	if (Misses)
+		for (size_t C = 0; C < Nn; ++C)
+		{
+			if (Missed[C] < -2.0f) continue;
+			if (Missed[C] >= 0.0f && Under[C] == nullptr) Filled[C] = 1;
+			ByFill[C] = Missed[C] > -0.75f ? 1 : ByFill[C] == 0 ? 2 : ByFill[C];
+			Shape[C] = std::fmax(Shape[C], Missed[C]);
+		}
+	// (and a scrap of ground left with tarmac all round it, too small to be an island, is tarmac too)
+	if (!CornersOld)
+	{
+		static constexpr double IslandLeast = 9.0;   // m2
+		std::vector<char> Seen(Nn, 0);
+		for (size_t Start = 0; Start < Nn; ++Start)
+		{
+			if (Seen[Start] || Under[Start] != nullptr || Filled[Start]) continue;
+			std::vector<int> Comp{int(Start)};
+			Seen[Start] = 1;
+			bool Good = true;
+			for (size_t K = 0; K < Comp.size(); ++K)
+			{
+				const int I = Comp[K] % N, J = Comp[K] / N;
+				if (I < 2 || J < 2 || I >= N - 2 || J >= N - 2 || !Known[size_t(Comp[K])] || Bars[size_t(Comp[K])]) Good = false;
+				for (int Q = 0; Q < 4; ++Q)
+				{
+					const int Ni = I + (Q == 0) - (Q == 1), Nj = J + (Q == 2) - (Q == 3);
+					if (Ni < 0 || Nj < 0 || Ni >= N || Nj >= N) continue;
+					const size_t C = size_t(Nj) * N + size_t(Ni);
+					if (Known[C] && Known[size_t(Comp[K])] && std::fabs((Sum[C] + D[C]) - (Sum[size_t(Comp[K])] + D[size_t(Comp[K])])) > 0.45) Good = false;
+					if (Seen[C] || Under[C] != nullptr || Filled[C]) continue;
+					Seen[C] = 1;
+					Comp.push_back(int(C));
+				}
+			}
+			if (!Good || double(Comp.size()) * WeldStep * WeldStep > IslandLeast) continue;
+			for (int Cm : Comp)
+			{
+				Filled[size_t(Cm)] = 1;
+				for (int Dj = -1; Dj <= 1; ++Dj)
+					for (int Di = -1; Di <= 1; ++Di)
+					{
+						const size_t C = size_t(Cm + Dj * N + Di);
+						ByFill[C] = 1;
+						Shape[C] = std::fmax(Shape[C], 1.0f);
+					}
+			}
+		}
+	}
 	// (its tarmac and verge as triangles, this tile's own squares of the grid)
 	{
+		// (the pavements near: a corner by one is given its kerb and pavement, not grass)
+		std::vector<P2> Pavings;
+		for (const std::shared_ptr<const WeldRaw>& R : Out.Round)
+			for (const std::array<float, 2>& Pv : R->Paved)
+				if (double(Pv[0]) > X0 + WeldPad - 5.0 && double(Pv[0]) < X1 - WeldPad + 5.0 && double(Pv[1]) > Z0 + WeldPad - 5.0 && double(Pv[1]) < Z1 - WeldPad + 5.0) Pavings.push_back(P2(Pv[0], Pv[1]));
 		const int First = int(std::lround(WeldPad / WeldStep)), Last = First + int(std::lround(WeldSize / WeldStep));
 		Out.FillKey = WeldPart(WeldFill, CellKey(Ti, Tj));
 		static constexpr double VergeWide = 1.3;
@@ -905,17 +1109,34 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 				}
 				if (Got == 2)
 				{
-					const Pt O[2] = {{Ends[0].X + Way[0].X * VergeWide, Ends[0].Z + Way[0].Z * VergeWide, Ends[0].Y, 0.0}, {Ends[1].X + Way[1].X * VergeWide, Ends[1].Z + Way[1].Z * VergeWide, Ends[1].Y, 0.0}};
-					const Pt* Quad[2][3] = {{&Ends[0], &Ends[1], &O[1]}, {&Ends[0], &O[1], &O[0]}};
-					for (int Tr = 0; Tr < 2; ++Tr)
+					// (out from the curve in bands: grass falling to the ground, or a kerb and a pavement and its back)
+					struct Band { double In, Out, LiftIn, LiftOut; int Look; };
+					static constexpr Band Grass[1] = {{0.0, VergeWide, 0.0, 1.0, 0}};
+					static constexpr Band Pave[4] = {{0.0, KerbHigh, 0.0, KerbHigh, 1}, {KerbHigh, KerbHigh + 0.15, KerbHigh, KerbHigh, 1}, {KerbHigh + 0.15, PaveWide, KerbHigh, KerbHigh + 0.02, 2}, {PaveWide, PaveWide + 0.3, KerbHigh + 0.02, -ShoulderDrop, 2}};
+					bool Paved = false;
+					for (const P2& Pv : Pavings) if (std::fabs(Pv.X - Ends[0].X) < 3.0 && std::fabs(Pv.Z - Ends[0].Z) < 3.0) { Paved = true; break; }
+					for (int Bn = 0; Bn < (Paved ? 4 : 1); ++Bn)
 					{
-						const Pt* V[3] = {Quad[Tr][0], Quad[Tr][1], Quad[Tr][2]};
-						const double Ar = (V[1]->X - V[0]->X) * (V[2]->Z - V[0]->Z) - (V[2]->X - V[0]->X) * (V[1]->Z - V[0]->Z);
-						if (std::fabs(Ar) < 1e-5) continue;
-						if (Ar < 0.0) std::swap(V[1], V[2]);
-						WeldTile::Out3 B;
-						for (int M = 0; M < 3; ++M) { B.X[M] = V[M]->X; B.Y[M] = V[M]->Y; B.Z[M] = V[M]->Z; B.Far[M] = V[M] == &O[0] || V[M] == &O[1] ? 1.0 : 0.0; }
-						Out.Verge.push_back(B);
+						const Band& Bd = Paved ? Pave[Bn] : Grass[Bn];
+						struct Rim { double X, Z, Y, Ex, Ez, Lift; };
+						Rim Rm[4];
+						for (int K = 0; K < 4; ++K)
+						{
+							const int E = K == 1 || K == 2 ? 1 : 0;
+							const double Off1 = K < 2 ? Bd.In : Bd.Out;
+							Rm[K] = {Ends[E].X + Way[E].X * Off1, Ends[E].Z + Way[E].Z * Off1, Ends[E].Y, Ends[E].X, Ends[E].Z, K < 2 ? Bd.LiftIn : Bd.LiftOut};
+						}
+						for (int Tr = 0; Tr < 2; ++Tr)
+						{
+							const Rim* V[3] = {&Rm[0], Tr == 0 ? &Rm[1] : &Rm[2], Tr == 0 ? &Rm[2] : &Rm[3]};
+							const double Ar = (V[1]->X - V[0]->X) * (V[2]->Z - V[0]->Z) - (V[2]->X - V[0]->X) * (V[1]->Z - V[0]->Z);
+							if (std::fabs(Ar) < 1e-5) continue;
+							if (Ar < 0.0) std::swap(V[1], V[2]);
+							WeldTile::Out3 B;
+							B.Look = Bd.Look;
+							for (int M = 0; M < 3; ++M) { B.X[M] = V[M]->X; B.Y[M] = V[M]->Y; B.Z[M] = V[M]->Z; B.Ex[M] = V[M]->Ex; B.Ez[M] = V[M]->Ez; B.Lift[M] = V[M]->Lift; }
+							Out.Verge.push_back(B);
+						}
 					}
 				}
 			}
@@ -949,7 +1170,7 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 			double Best = 1e9;
 			for (int Dj = -4; Dj <= 4; ++Dj)
 				for (int Di = -4; Di <= 4; ++Di)
-					if (Hot[size_t((Gj + Dj) * N + Gi + Di)]) Best = std::fmin(Best, std::hypot(Di, Dj) * WeldStep);
+					if (Hot[size_t((Gj + Dj) * N + Gi + Di)]) Best = std::fmin(Best, Length2(Di, Dj) * WeldStep);
 			Es[L] = float(std::clamp((2.0 - Best) / 0.5, 0.0, 1.0));
 		}
 #if !defined(_MSC_VER)
@@ -1076,7 +1297,7 @@ void Rejoin(std::vector<CutPoly>& Bits, double Near = 1e-6)
 			const CutPt& A = P[(I + P.size() - 1) % P.size()];
 			const CutPt& B = P[I];
 			const CutPt& C = P[(I + 1) % P.size()];
-			const double Cr = (B.X - A.X) * (C.Z - A.Z) - (C.X - A.X) * (B.Z - A.Z), L = std::hypot(C.X - A.X, C.Z - A.Z);
+			const double Cr = (B.X - A.X) * (C.Z - A.Z) - (C.X - A.X) * (B.Z - A.Z), L = Length2(C.X - A.X, C.Z - A.Z);
 			if (std::fabs(Cr) <= 2.0 * Near * std::fmax(L, 1e-3) && L > 1e-6) P.erase(P.begin() + long(I)); else ++I;
 		}
 	};
@@ -1151,48 +1372,6 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 		for (double X : {Bx0 - 2.5, Bx1 + 2.5}) for (double Z : {Bz0 - 2.5, Bz1 + 2.5}) Touch(X, Z);
 	}
 	if (!Any) return;
-	// The corners this piece draws for the tiles that chose it, added to it to be cut and set with the rest.
-	const auto AddCorners = [&]()
-	{
-		static constexpr float VergeIn[3] = {0.072f, 0.078f, 0.045f}, VergeOut[3] = {0.10f, 0.16f, 0.03f};
-		std::unordered_map<long long, double> Cache;
-		const auto Put = [&M](double X, double Y, double Z, const float* C)
-		{
-			M.Pos.push_back(float(X - M.OriginX)); M.Pos.push_back(float(Y)); M.Pos.push_back(float(Z - M.OriginZ));
-			M.Nrm.push_back(0.0f); M.Nrm.push_back(1.0f); M.Nrm.push_back(0.0f);
-			// (its UVs from the tile's own corner's whole 32 m, so they stay small: KEY GOTCHA 147)
-			M.Uv.push_back(float(X - std::floor(M.OriginX / 32.0) * 32.0) / 4.0f); M.Uv.push_back(float(Z - std::floor(M.OriginZ / 32.0) * 32.0) / 4.0f);
-			M.Col.push_back(C[0]); M.Col.push_back(C[1]); M.Col.push_back(C[2]);
-		};
-		for (const auto& Tl : Tiles)
-		{
-			const WeldTile& T = *Tl.second;
-			if (T.Owner != Key || (T.Fill.empty() && T.Verge.empty())) continue;
-			M.Parts.emplace_back(uint32_t(M.Idx.size()), T.FillKey);
-			for (const BaseTri& B : T.Fill)
-			{
-				const uint32_t V = uint32_t(M.Vertices());
-				for (int K : {0, 2, 1}) Put(B.X[K], B.Y[K], B.Z[K], SurfaceKeys[B.Kind]);
-				M.Idx.insert(M.Idx.end(), {V, V + 1, V + 2});
-			}
-			for (const WeldTile::Out3& B : T.Verge)
-			{
-				const uint32_t V = uint32_t(M.Vertices());
-				for (int K : {0, 2, 1})
-				{
-					const double Drawn = LandDrawnAt(B.X[K], B.Z[K], &Cache), F = B.Far[K];
-					const double Foot = std::isnan(Drawn) ? B.Y[K] - ShoulderDrop : std::clamp(Drawn - MeetUnder, B.Y[K] - ShoulderDrop, B.Y[K] + 0.1);
-					float C[3];
-					for (int Q = 0; Q < 3; ++Q) C[Q] = VergeIn[Q] + (VergeOut[Q] - VergeIn[Q]) * float(std::fmin(1.0, F * 2.0));
-					Put(B.X[K], B.Y[K] - 0.01 + (Foot - B.Y[K] + 0.01) * F, B.Z[K], C);
-				}
-				M.Idx.insert(M.Idx.end(), {V, V + 1, V + 2});
-			}
-		}
-		if (!M.Alpha.empty()) M.Alpha.resize(M.Vertices(), 1.0f);
-		if (!M.Uv1.empty()) M.Uv1.resize(M.Vertices() * 2, 1e3f);
-	};
-	AddCorners();
 	const auto Node = [&](int Gi, int Gj, const WeldTile*& T, size_t& L)
 	{
 		const int Ti = int(std::floor(double(Gi) / WeldSize)), Tj = int(std::floor(double(Gj) / WeldSize));
@@ -1231,6 +1410,58 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 		if (Out.S > 0.0) Out.H /= Out.S;   // (the height of the points that set one: one past the road's reach has none)
 		return Out;
 	};
+	// The corners this piece draws for the tiles that chose it, added to it to be cut with the rest (its
+	// heights set here: a verge's foot goes by its corner's own edge).
+	const auto AddCorners = [&]()
+	{
+		static constexpr float VergeIn[3] = {0.072f, 0.078f, 0.045f}, VergeOut[3] = {0.10f, 0.16f, 0.03f};
+		std::unordered_map<long long, double> Cache;
+		const auto Put = [&M](double X, double Y, double Z, const float* C)
+		{
+			M.Pos.push_back(float(X - M.OriginX)); M.Pos.push_back(float(Y)); M.Pos.push_back(float(Z - M.OriginZ));
+			M.Nrm.push_back(0.0f); M.Nrm.push_back(1.0f); M.Nrm.push_back(0.0f);
+			// (its UVs from the tile's own corner's whole 32 m, so they stay small: KEY GOTCHA 147)
+			M.Uv.push_back(float(X - std::floor(M.OriginX / 32.0) * 32.0) / 4.0f); M.Uv.push_back(float(Z - std::floor(M.OriginZ / 32.0) * 32.0) / 4.0f);
+			M.Col.push_back(C[0]); M.Col.push_back(C[1]); M.Col.push_back(C[2]);
+		};
+		for (const auto& Tl : Tiles)
+		{
+			const WeldTile& T = *Tl.second;
+			if (T.Owner != Key || (T.Fill.empty() && T.Verge.empty())) continue;
+			M.Parts.emplace_back(uint32_t(M.Idx.size()), T.FillKey);
+			for (const BaseTri& B : T.Fill)
+			{
+				const uint32_t V = uint32_t(M.Vertices());
+				for (int K : {0, 2, 1}) { const Sampled S = Sample(B.X[K], B.Z[K]); Put(B.X[K], S.S * S.H + (1.0 - S.S) * (B.Y[K] + S.D), B.Z[K], SurfaceKeys[B.Kind]); }
+				M.Idx.insert(M.Idx.end(), {V, V + 1, V + 2});
+			}
+			for (const WeldTile::Out3& B : T.Verge)
+			{
+				const uint32_t V = uint32_t(M.Vertices());
+				for (int K : {0, 2, 1})
+				{
+					// (its corner's own edge there, then up or down from that)
+					const Sampled S = Sample(B.Ex[K], B.Ez[K]);
+					const double Edge = S.S * S.H + (1.0 - S.S) * (B.Y[K] + S.D);
+					if (B.Look != 0)
+					{
+						static constexpr float KerbStone[3] = {0.16f, 0.16f, 0.15f}, Paving[3] = {0.12f, 0.118f, 0.11f};
+						Put(B.X[K], Edge + B.Lift[K], B.Z[K], B.Look == 1 ? KerbStone : Paving);
+						continue;
+					}
+					const double Drawn = LandDrawnAt(B.X[K], B.Z[K], &Cache), F = B.Lift[K];
+					const double Foot = std::isnan(Drawn) ? Edge - ShoulderDrop : std::clamp(Drawn - MeetUnder, Edge - ShoulderDrop, Edge + 0.1);
+					float C[3];
+					for (int Q = 0; Q < 3; ++Q) C[Q] = VergeIn[Q] + (VergeOut[Q] - VergeIn[Q]) * float(std::fmin(1.0, F * 2.0));
+					Put(B.X[K], Edge - 0.01 + (Foot - Edge + 0.01) * F, B.Z[K], C);
+				}
+				M.Idx.insert(M.Idx.end(), {V, V + 1, V + 2});
+			}
+		}
+		if (!M.Alpha.empty()) M.Alpha.resize(M.Vertices(), 1.0f);
+		if (!M.Uv1.empty()) M.Uv1.resize(M.Vertices() * 2, 1e3f);
+	};
+	AddCorners();
 	// Every sheet's triangles by cell: this piece's own and the others'.
 	struct Cover { const BaseTri* B; long long Id; double Rank; };
 	std::vector<Cover> Covers;
@@ -1275,7 +1506,7 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 		if (OwnIds.count(Cv.Id) == 0 && (Cv.Id & 7) != WeldFill) continue;
 		const BaseTri& B = *Cv.B;
 		const double Det = (B.X[1] - B.X[0]) * (B.Z[2] - B.Z[0]) - (B.X[2] - B.X[0]) * (B.Z[1] - B.Z[0]);
-		const double Slack = 0.03 * std::fmax(std::hypot(B.X[1] - B.X[0], B.Z[1] - B.Z[0]), std::hypot(B.X[2] - B.X[0], B.Z[2] - B.Z[0])) / Det;
+		const double Slack = 0.03 * std::fmax(Length2(B.X[1] - B.X[0], B.Z[1] - B.Z[0]), Length2(B.X[2] - B.X[0], B.Z[2] - B.Z[0])) / Det;
 		OwnTri O;
 		O.X0 = std::min({B.X[0], B.X[1], B.X[2]}) - 0.1; O.X1 = std::max({B.X[0], B.X[1], B.X[2]}) + 0.1;
 		O.Z0 = std::min({B.Z[0], B.Z[1], B.Z[2]}) - 0.1; O.Z1 = std::max({B.Z[0], B.Z[1], B.Z[2]}) + 0.1;
@@ -1428,7 +1659,7 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 							if (std::max({B.X[0], B.X[1], B.X[2]}) < Px0 || std::min({B.X[0], B.X[1], B.X[2]}) > Px1 || std::max({B.Z[0], B.Z[1], B.Z[2]}) < Pz0 || std::min({B.Z[0], B.Z[1], B.Z[2]}) > Pz1) continue;
 							const double Ym = (P[0].Y + P[1].Y + P[2].Y) / 3.0, Yb = (B.Y[0] + B.Y[1] + B.Y[2]) / 3.0;
 							// (its height there on the other's plane, held within it)
-							if (std::fabs(Ym - Yb) > WeldStorey + 0.12 * (std::hypot(Px1 - Px0, Pz1 - Pz0) + std::hypot(B.X[1] - B.X[0], B.Z[1] - B.Z[0]))) continue;
+							if (std::fabs(Ym - Yb) > WeldStorey + 0.12 * (Length2(Px1 - Px0, Pz1 - Pz0) + Length2(B.X[1] - B.X[0], B.Z[1] - B.Z[0]))) continue;
 							Cut.push_back(K);
 						}
 					}
@@ -1437,7 +1668,8 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 			}
 			// Whether the welded height applies to it.
 			bool Set = false;
-			for (int J = int(std::floor(Pz0)); J <= int(std::floor(Pz1)) + 1 && !Set; ++J)
+			const bool Corner = (Id & 7) == WeldFill;   // (set already)
+			for (int J = int(std::floor(Pz0)); J <= int(std::floor(Pz1)) + 1 && !Set && !Corner; ++J)
 				for (int I = int(std::floor(Px0)); I <= int(std::floor(Px1)) + 1 && !Set; ++I)
 				{
 					const WeldTile* Tl = nullptr;
@@ -1463,9 +1695,9 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 					std::vector<CutPoly> Kept;
 					for (int E = 0; E < 3 && !Left.empty(); ++E)
 					{
-						const double Dx = B.X[(E + 1) % 3] - B.X[E], Dz = B.Z[(E + 1) % 3] - B.Z[E], Len = std::hypot(Dx, Dz);
+						const double Dx = B.X[(E + 1) % 3] - B.X[E], Dz = B.Z[(E + 1) % 3] - B.Z[E], Len = Length2(Dx, Dz);
 						if (Len < 1e-9) continue;
-						const double Nx = -Dz / Len, Nz = Dx / Len, Nd = B.X[E] * Nx + B.Z[E] * Nz + (B.Rim[E] ? WeldTuck : 0.0);
+						const double Nx = -Dz / Len, Nz = Dx / Len, Nd = B.X[E] * Nx + B.Z[E] * Nz + (B.Rim[E] ? (Look == ELook::Line ? PaintTuck : WeldTuck) : 0.0);
 						Halve(Left, Nx, Nz, Nd, &In, &Rest);
 						if (Rest.size() >= 3 && Size(Rest) > 1e-6) Kept.push_back(Rest);
 						Left = In;
@@ -1613,6 +1845,27 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 	if (std::getenv("WELD_DBG") != nullptr) std::printf("weld piece %lld: %zu triangles to %zu\n", Key, Before, M.Idx.size() / 3);
 #endif
 	if (M.Turf && M.Turf->Vertices() > 0) Rework(*M.Turf, true);
+}
+
+double RidePlan::WeldHeight(double X, double Z, double Own) const
+{
+	// (never made for the asking: the traffic asks on the game's own thread, and only near the rider does it show, where
+	// the road pieces have made it)
+	if (!WeldsRoads()) return Own;
+	const int Ti = int(std::floor(X / WeldSize)), Tj = int(std::floor(Z / WeldSize));
+	const std::shared_ptr<const WeldTile> T = WeldTileAt(Ti, Tj, false);
+	if (!T || T->H.empty()) return Own;
+	const int I = std::clamp(int(std::floor(X)) - Ti * WeldSize, 0, WeldSize - 1), J = std::clamp(int(std::floor(Z)) - Tj * WeldSize, 0, WeldSize - 1);
+	const double Fx = X - Ti * double(WeldSize) - I, Fz = Z - Tj * double(WeldSize) - J;
+	const double Wt[4] = {(1.0 - Fx) * (1.0 - Fz), Fx * (1.0 - Fz), (1.0 - Fx) * Fz, Fx * Fz};
+	double S = 0.0, H = 0.0, D = 0.0;
+	for (int K = 0; K < 4; ++K)
+	{
+		const size_t L = size_t(J + (K >> 1)) * (WeldSize + 1) + size_t(I + (K & 1));
+		S += Wt[K] * T->S[L]; H += Wt[K] * T->S[L] * T->H[L]; D += Wt[K] * T->D[L];
+	}
+	const double Set = H + (1.0 - S) * (Own + D);
+	return std::fabs(Set - Own) < WeldStorey ? Set : Own;   // (another storey's)
 }
 
 double RidePlan::WeldGround(double X, double Z, double Step, double Out) const

@@ -836,6 +836,7 @@ public:
 	std::shared_ptr<const WeldTile> WeldTileAt(int Ti, int Tj, bool Make) const;
 	void SolveWeldTile(int Ti, int Tj, WeldTile& Out) const;
 	void WeldPiece(long long Key, RideMesh& M) const;
+	double WeldHeight(double X, double Z, double Own) const;   // a road's height once welded, where its weld is made already
 	double WeldGround(double X, double Z, double Step, double Out) const;   // the land kept under the welded tarmac
 	// [smooth junctions 4b] (RoadPiece's work, the ride's road kept to KeepFrom..KeepTo along, about the given origin)
 	void RoadPieceIn(int Which, int First, int Last, double KeepFrom, double KeepTo, double Ox, double Oz, RideMesh& Out) const;
