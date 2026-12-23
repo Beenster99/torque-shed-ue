@@ -1201,14 +1201,14 @@ void RidePlan::SolveWeldTile(int Ti, int Tj, WeldTile& Out) const
 	for (int Bj = 0; Bj + 2 < En; Bj += 2)
 		for (int Bi = 0; Bi + 2 < En; Bi += 2)
 		{
-			// (all one height and flat there, to 4 mm: a coarse block too)
+			// (all one height and flat there, to 1 cm: a coarse block too)
 			bool Fine = false, All = true;
 			for (int J = 0; J <= 2; ++J) for (int I = 0; I <= 2; ++I) { const float Sv = Es[size_t(Bj + J) * En + size_t(Bi + I)]; Fine = Fine || Sv > 0.0f; All = All && Sv >= 1.0f; }
 			if (Fine && All)
 			{
 				const auto Hh = [&](int I, int J) { return Eh[size_t(Bj + J) * En + size_t(Bi + I)]; };
-				Fine = std::fabs(Hh(1, 0) - 0.5f * (Hh(0, 0) + Hh(2, 0))) > 0.004f || std::fabs(Hh(1, 2) - 0.5f * (Hh(0, 2) + Hh(2, 2))) > 0.004f || std::fabs(Hh(0, 1) - 0.5f * (Hh(0, 0) + Hh(0, 2))) > 0.004f
-					|| std::fabs(Hh(2, 1) - 0.5f * (Hh(2, 0) + Hh(2, 2))) > 0.004f || std::fabs(Hh(1, 1) - 0.5f * (Hh(2, 0) + Hh(0, 2))) > 0.004f;
+				Fine = std::fabs(Hh(1, 0) - 0.5f * (Hh(0, 0) + Hh(2, 0))) > 0.010f || std::fabs(Hh(1, 2) - 0.5f * (Hh(0, 2) + Hh(2, 2))) > 0.010f || std::fabs(Hh(0, 1) - 0.5f * (Hh(0, 0) + Hh(0, 2))) > 0.010f
+					|| std::fabs(Hh(2, 1) - 0.5f * (Hh(2, 0) + Hh(2, 2))) > 0.010f || std::fabs(Hh(1, 1) - 0.5f * (Hh(2, 0) + Hh(0, 2))) > 0.010f;
 			}
 			if (Fine)
 			{
@@ -1342,6 +1342,121 @@ void Rejoin(std::vector<CutPoly>& Bits, double Near = 1e-6)
 			}
 	}
 }
+// A pile of triangles of one plane drawn as its outline alone, filled with as few as will do, on its own points. False, and
+// nothing added, where the outline is no plain loop (a hole in it, bits over one another): the pile is drawn as it is.
+bool Outline(const std::vector<float>& Pos, const std::vector<uint32_t>& Pile, std::vector<uint32_t>& Out)
+{
+	constexpr double Near = 4e-4, Straight = 2e-3;
+	struct Pt { double X, Z, Y; uint32_t V; };
+	std::vector<Pt> Pts;
+	std::vector<int> Of(Pile.size());
+	for (size_t K = 0; K < Pile.size(); ++K)
+	{
+		const size_t V = size_t(Pile[K]) * 3;
+		const Pt P{double(Pos[V]), double(Pos[V + 2]), double(Pos[V + 1]), Pile[K]};
+		size_t At = 0;
+		while (At < Pts.size() && !(std::fabs(Pts[At].X - P.X) < Near && std::fabs(Pts[At].Z - P.Z) < Near)) ++At;
+		if (At == Pts.size()) Pts.push_back(P);
+		Of[K] = int(At);
+	}
+	const auto Cross = [&Pts](int A, int B, int C)
+	{
+		const Pt& Pa = Pts[size_t(A)];
+		const Pt& Pb = Pts[size_t(B)];
+		const Pt& Pc = Pts[size_t(C)];
+		return (Pb.X - Pa.X) * (Pc.Z - Pa.Z) - (Pc.X - Pa.X) * (Pb.Z - Pa.Z);
+	};
+	// The edges, split where another's corner lies on them; one there and back is inside.
+	std::map<std::pair<int, int>, int> Edges;
+	std::vector<std::pair<double, int>> On;
+	double Area = 0.0;
+	for (size_t K = 0; K + 2 < Pile.size(); K += 3)
+	{
+		int T[3] = {Of[K], Of[K + 1], Of[K + 2]};
+		if (T[0] == T[1] || T[1] == T[2] || T[0] == T[2]) continue;
+		const double Cr = Cross(T[0], T[1], T[2]);
+		if (Cr > 0.0) std::swap(T[1], T[2]);
+		Area += 0.5 * std::fabs(Cr);
+		for (int E = 0; E < 3; ++E)
+		{
+			const int A = T[E], B = T[(E + 1) % 3];
+			const Pt& Pa = Pts[size_t(A)];
+			const double Dx = Pts[size_t(B)].X - Pa.X, Dz = Pts[size_t(B)].Z - Pa.Z, Len = Length2(Dx, Dz);
+			On.clear();
+			for (int Q = 0; Q < int(Pts.size()); ++Q)
+			{
+				if (Q == A || Q == B) continue;
+				const double Qx = Pts[size_t(Q)].X - Pa.X, Qz = Pts[size_t(Q)].Z - Pa.Z, Along = (Qx * Dx + Qz * Dz) / Len;
+				if (Along > 0.0 && Along < Len && std::fabs(Qx * Dz - Qz * Dx) / Len < Near) On.emplace_back(Along, Q);
+			}
+			std::sort(On.begin(), On.end());
+			On.emplace_back(Len, B);
+			int From = A;
+			for (const std::pair<double, int>& O : On)
+			{
+				const auto Back = Edges.find({O.second, From});
+				if (Back == Edges.end()) ++Edges[{From, O.second}];
+				else if (--Back->second == 0) Edges.erase(Back);
+				From = O.second;
+			}
+		}
+	}
+	std::unordered_map<int, int> Next;
+	for (const auto& E : Edges)
+		if (E.second != 1 || !Next.emplace(E.first.first, E.first.second).second) return false;
+	std::vector<uint32_t> Made;
+	double Drawn = 0.0;
+	while (!Next.empty())
+	{
+		std::vector<int> Loop;
+		for (int At = Next.begin()->first;;)
+		{
+			const auto It = Next.find(At);
+			if (It == Next.end()) break;
+			Loop.push_back(At);
+			At = It->second;
+			Next.erase(It);
+		}
+		if (Loop.size() < 3) return false;
+		// (points on a straight run between their neighbours left out)
+		for (size_t I = 0; I < Loop.size() && Loop.size() > 3;)
+		{
+			const int A = Loop[(I + Loop.size() - 1) % Loop.size()], B = Loop[I], C = Loop[(I + 1) % Loop.size()];
+			const double Len = Length2(Pts[size_t(C)].X - Pts[size_t(A)].X, Pts[size_t(C)].Z - Pts[size_t(A)].Z);
+			if (Len > Near && std::fabs(Cross(A, B, C)) < Straight * 0.5 * Len) Loop.erase(Loop.begin() + long(I)); else ++I;
+		}
+		while (Loop.size() >= 3)
+		{
+			// (the ear with the least slender triangle)
+			size_t Best = Loop.size();
+			double Most = 0.0;
+			for (size_t I = 0; I < Loop.size(); ++I)
+			{
+				const int A = Loop[(I + Loop.size() - 1) % Loop.size()], B = Loop[I], C = Loop[(I + 1) % Loop.size()];
+				const double Cr = -Cross(A, B, C);
+				if (Cr <= 0.0) continue;
+				bool Clear = true;
+				for (size_t K = 0; K < Loop.size() && Clear; ++K)
+				{
+					const int Q = Loop[K];
+					if (Q != A && Q != B && Q != C) Clear = !(Cross(A, B, Q) <= 0.0 && Cross(B, C, Q) <= 0.0 && Cross(C, A, Q) <= 0.0);
+				}
+				if (!Clear) continue;
+				const auto Sq = [&Pts](int P, int Q) { const double Dx = Pts[size_t(P)].X - Pts[size_t(Q)].X, Dz = Pts[size_t(P)].Z - Pts[size_t(Q)].Z; return Dx * Dx + Dz * Dz; };
+				const double Shape = Cr / (Sq(A, B) + Sq(B, C) + Sq(C, A));
+				if (Shape > Most) { Most = Shape; Best = I; }
+			}
+			if (Best == Loop.size()) break;
+			const int A = Loop[(Best + Loop.size() - 1) % Loop.size()], B = Loop[Best], C = Loop[(Best + 1) % Loop.size()];
+			Made.insert(Made.end(), {Pts[size_t(A)].V, Pts[size_t(B)].V, Pts[size_t(C)].V});
+			Drawn -= 0.5 * Cross(A, B, C);
+			Loop.erase(Loop.begin() + long(Best));
+		}
+	}
+	if (std::fabs(Drawn - Area) > 0.003 + 0.01 * Area || Made.size() >= Pile.size()) return false;
+	Out.insert(Out.end(), Made.begin(), Made.end());
+	return true;
+}
 double Size(const CutPoly& P)
 {
 	// (its area as it stands, so a kerb's upright face counts)
@@ -1391,18 +1506,21 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 		return !T->H.empty();
 	};
 	struct Sampled { double H = 0.0, D = 0.0, S = 0.0, Gx = 0.0, Gz = 0.0; };
-	const auto Sample = [&](double X, double Z)
+	// (Block: the lattice's square it is read from, where that is drawn as a bigger one: tarmac, paint and all then lie on
+	// the same two triangles)
+	struct Block { int I = 0, J = 0, Cell = 0; };
+	const auto Sample = [&](double X, double Z, const Block* In = nullptr)
 	{
 		// (as the lattice's triangles lie: A B across the top, C D below, A C B and B C D)
-		const int I = int(std::floor(X)), J = int(std::floor(Z));
-		const double Fx = X - I, Fz = Z - J;
+		const int Cell = In != nullptr ? In->Cell : 1, I = In != nullptr ? In->I : int(std::floor(X)), J = In != nullptr ? In->J : int(std::floor(Z));
+		const double Fx = std::clamp((X - I) / Cell, 0.0, 1.0), Fz = std::clamp((Z - J) / Cell, 0.0, 1.0);
 		const bool Upper = Fx + Fz <= 1.0;
 		const double Wt[4] = {Upper ? 1.0 - Fx - Fz : 0.0, Upper ? Fx : 1.0 - Fz, Upper ? Fz : 1.0 - Fx, Upper ? 0.0 : Fx + Fz - 1.0};
 		Sampled Out;
 		const WeldTile* Ts[4] = {nullptr, nullptr, nullptr, nullptr};
 		size_t Ls[4] = {0, 0, 0, 0};
 		for (int K = 0; K < 4; ++K)
-			if (Wt[K] <= 0.0 || !Node(I + (K & 1), J + (K >> 1), Ts[K], Ls[K])) Ts[K] = nullptr;
+			if (Wt[K] <= 0.0 || !Node(I + (K & 1) * Cell, J + (K >> 1) * Cell, Ts[K], Ls[K])) Ts[K] = nullptr;
 		for (int K = 0; K < 4; ++K)
 		{
 			if (Ts[K] == nullptr) continue;
@@ -1413,6 +1531,33 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 		}
 		if (Out.S > 0.0) Out.H /= Out.S;   // (the height of the points that set one: one past the road's reach has none)
 		return Out;
+	};
+	// Whether a 4 or 8 m block of the lattice lies flat enough to be drawn as its two triangles alone: one height set all
+	// over it, or none, and to 6 mm on them.
+	std::unordered_map<long long, bool> Flats[2];
+	const auto FlatBlock = [&](int I, int J, int Cell)
+	{
+		const auto Put = Flats[Cell == 8].emplace(CellKey(I, J), false);
+		if (!Put.second) return Put.first->second;
+		const WeldTile* T = nullptr;
+		size_t L = 0;
+		if (!Node(I, J, T, L)) return false;
+		const size_t Row = size_t(WeldSize) + 1;
+		const bool Level = T->S[L] >= 1.0f;
+		if (!Level && T->S[L] > 0.0f) return false;
+		const std::vector<float>& F = Level ? T->H : T->D;
+		const double A = F[L], B = F[L + size_t(Cell)], C = F[L + Row * size_t(Cell)], D = F[L + Row * size_t(Cell) + size_t(Cell)];
+		for (int Q = 0; Q <= Cell; ++Q)
+			for (int P = 0; P <= Cell; ++P)
+			{
+				const size_t K = L + Row * size_t(Q) + size_t(P);
+				if (Level ? T->S[K] < 1.0f : T->S[K] > 0.0f) return false;
+				const double Fx = double(P) / Cell, Fz = double(Q) / Cell;
+				const double On = Fx + Fz <= 1.0 ? A + (B - A) * Fx + (C - A) * Fz : D + (C - D) * (1.0 - Fx) + (B - D) * (1.0 - Fz);
+				if (std::fabs(On - double(F[K])) > 0.006) return false;
+			}
+		Flats[Cell == 8][CellKey(I, J)] = true;
+		return true;
 	};
 	// The corners this piece draws for the tiles that chose it, added to it to be cut with the rest (its
 	// heights set here: a verge's foot goes by its corner's own edge).
@@ -1569,6 +1714,39 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 		std::vector<std::pair<uint32_t, long long>> Parts;
 		struct Whole { std::vector<uint32_t> Pile; double Covered = 0.0; uint32_t Colour = 0; bool Mixed = false; };
 		std::map<std::tuple<int, int, int>, Whole> Wholes;
+		// (bits of one sheet: those of one plane drawn as their outline alone, each point's own looks kept)
+		const auto Fewer = [&](const std::vector<uint32_t>& Pile, double Even)
+		{
+			std::vector<uint32_t> Left = Pile, Flush, Rest;
+			while (!Left.empty())
+			{
+				double Big = 0.0, Pl[2] = {0.0, 0.0}, Po[3] = {0.0, 0.0, 0.0};
+				const auto PosOf = [&To](uint32_t Q, int K) { return double(To.Pos[size_t(Q) * 3 + size_t(K)]); };
+				for (size_t K = 0; K + 2 < Left.size(); K += 3)
+				{
+					const uint32_t A = Left[K], B = Left[K + 1], C = Left[K + 2];
+					const double Ux = PosOf(B, 0) - PosOf(A, 0), Uy = PosOf(B, 1) - PosOf(A, 1), Uz = PosOf(B, 2) - PosOf(A, 2);
+					const double Vx = PosOf(C, 0) - PosOf(A, 0), Vy = PosOf(C, 1) - PosOf(A, 1), Vz = PosOf(C, 2) - PosOf(A, 2), Det = Ux * Vz - Vx * Uz;
+					if (std::fabs(Det) <= Big) continue;
+					Big = std::fabs(Det);
+					Pl[0] = (Uy * Vz - Vy * Uz) / Det; Pl[1] = (Ux * Vy - Vx * Uy) / Det;
+					for (int Q = 0; Q < 3; ++Q) Po[Q] = PosOf(A, Q);
+				}
+				if (Big < 1e-6) { To.Idx.insert(To.Idx.end(), Left.begin(), Left.end()); break; }
+				Flush.clear(); Rest.clear();
+				for (size_t K = 0; K + 2 < Left.size(); K += 3)
+				{
+					bool Level = true;
+					for (size_t Q = K; Q < K + 3; ++Q)
+						Level = Level && std::fabs(Po[1] + Pl[0] * (PosOf(Left[Q], 0) - Po[0]) + Pl[1] * (PosOf(Left[Q], 2) - Po[2]) - PosOf(Left[Q], 1)) < Even;
+					std::vector<uint32_t>& Into = Level ? Flush : Rest;
+					Into.insert(Into.end(), {Left[K], Left[K + 1], Left[K + 2]});
+				}
+				if (Flush.empty()) { To.Idx.insert(To.Idx.end(), Left.begin(), Left.end()); break; }
+				if (Flush.size() <= 6 || !Outline(To.Pos, Flush, To.Idx)) To.Idx.insert(To.Idx.end(), Flush.begin(), Flush.end());
+				Left.swap(Rest);
+			}
+		};
 		// (a sheet's tarmac done: each of the lattice's triangles it covers whole, once, drawn as one, the rest as cut)
 		const auto Settle = [&]()
 		{
@@ -1578,7 +1756,7 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 				const Whole& W = Wh.second;
 				const double Cx[3] = {double(Hf == 0 ? I : I + Cell0), double(I + Cell0), double(I)}, Cz[3] = {double(J), double(Hf == 0 ? J : J + Cell0), double(J + Cell0)};
 				uint32_t At[3] = {uint32_t(-1), uint32_t(-1), uint32_t(-1)};
-				if (!W.Mixed && W.Pile.size() > 3 && std::fabs(W.Covered - 0.5 * Cell0 * Cell0) < 4e-3)
+				if (Cell0 > 0 && !W.Mixed && W.Pile.size() > 3 && std::fabs(W.Covered - 0.5 * Cell0 * Cell0) < 4e-3)
 					for (uint32_t Q : W.Pile)
 						for (int K = 0; K < 3; ++K)
 							if (std::fabs(To.OriginX + double(To.Pos[Q * 3]) - Cx[K]) < 2e-3 && std::fabs(To.OriginZ + double(To.Pos[Q * 3 + 2]) - Cz[K]) < 2e-3) At[K] = Q;
@@ -1592,40 +1770,17 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 					const double Gz = (Hf == 0 ? double(To.Pos[At[2] * 3 + 1]) - Y00 : double(To.Pos[At[1] * 3 + 1]) - double(To.Pos[At[0] * 3 + 1])) / Cell0;
 					const double Bx = Cx[Hf == 0 ? 0 : 1], Bz = Cz[Hf == 0 ? 0 : 1], By = Hf == 0 ? Y00 : double(To.Pos[At[1] * 3 + 1]);
 					for (uint32_t Q : W.Pile)
-						if (std::fabs(By + Gx * (To.OriginX + double(To.Pos[Q * 3]) - Bx) + Gz * (To.OriginZ + double(To.Pos[Q * 3 + 2]) - Bz) - double(To.Pos[Q * 3 + 1])) > 0.002) { Flat = false; break; }
+					{
+						// (it may pass under the bits by more than over them: paint lies on their heights)
+						const double Over = By + Gx * (To.OriginX + double(To.Pos[Q * 3]) - Bx) + Gz * (To.OriginZ + double(To.Pos[Q * 3 + 2]) - Bz) - double(To.Pos[Q * 3 + 1]);
+						if (Over > 0.003 || Over < -0.010) { Flat = false; break; }
+					}
 				}
 				if (Flat) To.Idx.insert(To.Idx.end(), {At[0], At[2], At[1]});
-				else if (W.Mixed || W.Pile.size() <= 6 || W.Pile.size() > 900) To.Idx.insert(To.Idx.end(), W.Pile.begin(), W.Pile.end());
+				else if (W.Mixed || W.Pile.size() <= 6 || W.Pile.size() > 2400) To.Idx.insert(To.Idx.end(), W.Pile.begin(), W.Pile.end());
 				else
 				{
-					// (part of one, in bits: joined up again if they lie flat, each point's own looks kept)
-					double Big = 0.0, Pl[3] = {0.0, 0.0, 0.0}, Po[3] = {0.0, 0.0, 0.0};
-					std::vector<CutPoly> Polys;
-					for (size_t K = 0; K + 2 < W.Pile.size(); K += 3)
-					{
-						CutPoly Tp(3);
-						for (size_t Q = 0; Q < 3; ++Q)
-						{
-							const uint32_t Vq = W.Pile[K + Q];
-							Tp[Q] = {double(To.Pos[Vq * 3]), double(To.Pos[Vq * 3 + 2]), double(To.Pos[Vq * 3 + 1]), {double(Vq), 0.0, 0.0}};
-						}
-						const double Det = (Tp[1].X - Tp[0].X) * (Tp[2].Z - Tp[0].Z) - (Tp[2].X - Tp[0].X) * (Tp[1].Z - Tp[0].Z);
-						if (std::fabs(Det) > Big)
-						{
-							Big = std::fabs(Det);
-							Pl[0] = ((Tp[1].Y - Tp[0].Y) * (Tp[2].Z - Tp[0].Z) - (Tp[2].Y - Tp[0].Y) * (Tp[1].Z - Tp[0].Z)) / Det;
-							Pl[1] = ((Tp[1].X - Tp[0].X) * (Tp[2].Y - Tp[0].Y) - (Tp[2].X - Tp[0].X) * (Tp[1].Y - Tp[0].Y)) / Det;
-							Po[0] = Tp[0].X; Po[1] = Tp[0].Y; Po[2] = Tp[0].Z;
-						}
-						Polys.push_back(Tp);
-					}
-					bool Level = Big > 0.0;
-					for (const CutPoly& Tp : Polys) for (const CutPt& Cp : Tp) Level = Level && std::fabs(Po[1] + Pl[0] * (Cp.X - Po[0]) + Pl[1] * (Cp.Z - Po[2]) - Cp.Y) < 0.002;
-					if (!Level) { To.Idx.insert(To.Idx.end(), W.Pile.begin(), W.Pile.end()); continue; }
-					for (CutPoly& Tp : Polys) for (CutPt& Cp : Tp) Cp.Y = 0.0;
-					Rejoin(Polys, 1e-4);
-					for (const CutPoly& Tp : Polys)
-						for (size_t K = 1; K + 1 < Tp.size(); ++K) To.Idx.insert(To.Idx.end(), {uint32_t(Tp[0].W[0]), uint32_t(Tp[K].W[0]), uint32_t(Tp[K + 1].W[0])});
+					Fewer(W.Pile, 0.007);
 				}
 			}
 			Wholes.clear();
@@ -1735,7 +1890,7 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 			}
 			// (Pile: the tarmac's bits kept by the lattice's triangles, a whole one's drawn as one: a finely split junction's
 			// piece cut on the lattice was six times its own triangles)
-			const auto Emit = [&](const CutPoly& Bit, std::vector<uint32_t>* Pile = nullptr, double* Covered = nullptr)
+			const auto Emit = [&](const CutPoly& Bit, const Block* By = nullptr, std::vector<uint32_t>* Pile = nullptr, double* Covered = nullptr)
 			{
 				if (Bit.size() < 3 || Size(Bit) < 1e-6) return;
 				const uint32_t First = uint32_t(To.Vertices());
@@ -1745,7 +1900,7 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 					for (size_t K = 0; K < 3; ++K) Nr[K] = C.W[0] * From.Nrm[V[0] * 3 + K] + C.W[1] * From.Nrm[V[1] * 3 + K] + C.W[2] * From.Nrm[V[2] * 3 + K];
 					if (Set)
 					{
-						const Sampled S = Sample(C.X, C.Z);
+						const Sampled S = Sample(C.X, C.Z, By);
 						double Hs = 0.0;
 						if (S.S > 0.0 && (OwnHeight(Id, C.X, C.Z, C.Y, Hs) || (std::fabs(S.H - C.Y) < (Look == ELook::Base ? Apart : Look == ELook::Line ? 0.5 : -1.0) && (Hs = C.Y) == C.Y)))
 						{
@@ -1775,9 +1930,22 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 				if (Covered != nullptr)
 					for (size_t K = 1; K + 1 < Bit.size(); ++K) *Covered += 0.5 * std::fabs((Bit[K].X - Bit[0].X) * (Bit[K + 1].Z - Bit[0].Z) - (Bit[K + 1].X - Bit[0].X) * (Bit[K].Z - Bit[0].Z));
 			};
+			// (tarmac cut but not moved: piled by the 2 m square its middle lies in, to be drawn as few)
+			const auto Loose = [&](const CutPoly& Bit)
+			{
+				if (Bit.size() < 3) return;
+				double Mx = 0.0, Mz = 0.0;
+				for (const CutPt& C : Bit) { Mx += C.X; Mz += C.Z; }
+				Whole& Wh = Wholes[std::make_tuple(int(std::floor(Mx / double(Bit.size()) / 2.0)), int(std::floor(Mz / double(Bit.size()) / 2.0)), 0)];
+				if (Wh.Pile.empty()) Wh.Colour = V[0];
+				else if (std::fabs(From.Col[V[0] * 3] - From.Col[Wh.Colour * 3]) > 1e-4f) Wh.Mixed = true;
+				Emit(Bit, nullptr, &Wh.Pile, &Wh.Covered);
+			};
+			std::vector<uint32_t> Bitty;   // (grass's and paint's bits, from this one triangle: its looks run even over them)
+			const bool Fuse = Look == ELook::Soft || Look == ELook::Line;
 			for (const CutPoly& Bit : Bits)
 			{
-				if (!Set || Look == ELook::Other) { Emit(Bit); continue; }
+				if (!Set || Look == ELook::Other) { if (Look == ELook::Base && !Turf) Loose(Bit); else Emit(Bit, nullptr, Fuse ? &Bitty : nullptr); continue; }
 				// (cut on the lattice: 2 m blocks, each its two triangles, or its four squares' where it is a fine one)
 				const auto CutBy = [&](const auto& Again, const CutPoly& Whole0, int Cell0) -> void
 				{
@@ -1808,25 +1976,27 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 										if (Tl->Fine[size_t(Fj) * (WeldSize / 2) + size_t(Fi)]) { Moves = Finer = true; break; }
 										for (int K = 0; K < 4 && !Moves; ++K) { const WeldTile* Tk = nullptr; size_t Lk = 0; Moves = Node(Bi + (K & 1) * 2, Bj + (K >> 1) * 2, Tk, Lk) && (Tk->D[Lk] != 0.0f || Tk->S[Lk] > 0.0f); }
 									}
-								if (!Moves) { Emit(Left); continue; }
-								if (Finer) { const CutPoly Block = Left; Again(Again, Block, Cell0 / 2); continue; }
+								if (!Moves) { if (Look == ELook::Base && !Turf) Loose(Left); else Emit(Left, nullptr, Fuse ? &Bitty : nullptr); continue; }
+								if (Finer && (Cell0 == 2 || !FlatBlock(I, J, Cell0))) { const CutPoly Inner = Left; Again(Again, Inner, Cell0 / 2); continue; }
 							}
+							const Block Here{I, J, Cell0};
 							Halve(Left, 1.0, 1.0, double(I + J + Cell0), &Half1, &Half0);
 							for (int Hf = 0; Hf < 2; ++Hf)
 							{
 								const CutPoly& Hp = Hf == 0 ? Half0 : Half1;
 								if (Hp.size() < 3) continue;
-								if (Look != ELook::Base || Turf) { Emit(Hp); continue; }
+								if (Look != ELook::Base || Turf) { Emit(Hp, &Here, Fuse ? &Bitty : nullptr); continue; }
 								Whole& Wh = Wholes[std::make_tuple(I, J, Hf + Cell0 * 2)];
 								if (Wh.Pile.empty()) Wh.Colour = V[0];
 								else if (std::fabs(From.Col[V[0] * 3] - From.Col[Wh.Colour * 3]) > 1e-4f) Wh.Mixed = true;
-								Emit(Hp, &Wh.Pile, &Wh.Covered);
+								Emit(Hp, &Here, &Wh.Pile, &Wh.Covered);
 							}
 						}
 					}
 				};
 				CutBy(CutBy, Bit, 8);
 			}
+			if (Bitty.size() > 6 && Bitty.size() < 6000) Fewer(Bitty, 0.004); else To.Idx.insert(To.Idx.end(), Bitty.begin(), Bitty.end());
 		}
 		Settle();
 		// (the points no triangle uses any more left out)
