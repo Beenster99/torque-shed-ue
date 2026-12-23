@@ -2195,7 +2195,7 @@ int main()
 						}
 						Off = std::fmax(Off, std::fabs(P.Height - Plan->Land->Height(P.At.X, P.At.Z)));
 						double Rh = Plan->RoadHeight(P.At.X, P.At.Z);
-						if (!std::isnan(Rh) && std::fabs(Rh - P.Height) < 0.05) ++OnRoad;
+						if (!std::isnan(Rh) && std::fabs(Rh - P.Height) < 0.05) { ++OnRoad; if (RidePlan::WholeJunctions) Rh = P.Height; }
 						// (by a junction it is read back as welded to the other roads there: moved from its own by some, not far)
 						else if (!std::isnan(Rh) && RidePlan::WholeJunctions && std::fabs(Rh - P.Height) < 0.6) { ++Welded; Rh = P.Height; }
 						// ([smooth junctions] by a junction built whole the land is kept under the lowest of the tarmac near (its
@@ -2212,6 +2212,7 @@ int main()
 					std::printf("      the ride's road: %d points, %.2f m apart at most, steepest %.3f, sharpest crest %.3f m, %.2f m off the land at most\n",
 						int(Plan->Road.size()), Gap, Step, Kink, Off);
 					Check(Gap <= 4.0 + 1e-6 && Step < 0.35 && Kink < 0.08 && Off < 6.0, "its points are 4 m apart at most, its height smooth, and never far off the land");
+					if (OnRoad + Welded != int(Plan->Road.size()) || Welded * 20 >= int(Plan->Road.size()) || Under >= 0.02) std::printf("      %d on the road, %d welded, of %d; the ground %.3f m over it at worst\n", OnRoad, Welded, int(Plan->Road.size()), Under);
 					Check(OnRoad + Welded == int(Plan->Road.size()) && Welded * 20 < int(Plan->Road.size()) && Under < 0.02, "the road's height is read back along its middle, and the ground lies just under it");
 					// Away from the road the ground is the land's own; beside it, the road's bench.
 					const RoadPoint& Mid = Plan->Road[Plan->Road.size() / 2];

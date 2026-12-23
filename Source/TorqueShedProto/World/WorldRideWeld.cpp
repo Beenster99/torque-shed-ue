@@ -1858,9 +1858,15 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 #if !defined(_MSC_VER)
 	const size_t Before = M.Idx.size() / 3;
 #endif
+#if !defined(_MSC_VER)
+	int Seen[2][4] = {};
+	const auto CountLooks = [&](int W) { for (size_t T = 0; T + 2 < M.Idx.size(); T += 3) ++Seen[W][int(LookOf(&M.Col[M.Idx[T] * 3]))]; };
+	if (std::getenv("WELD_DBG") != nullptr) CountLooks(0);
+#endif
 	Rework(M, false);
 #if !defined(_MSC_VER)
-	if (std::getenv("WELD_DBG") != nullptr) std::printf("weld piece %lld: %zu triangles to %zu\n", Key, Before, M.Idx.size() / 3);
+	if (std::getenv("WELD_DBG") != nullptr) CountLooks(1);
+	if (std::getenv("WELD_DBG") != nullptr) std::printf("weld piece %lld: %zu triangles to %zu looks %d>%d %d>%d %d>%d %d>%d\n", Key, Before, M.Idx.size() / 3, Seen[0][0], Seen[1][0], Seen[0][1], Seen[1][1], Seen[0][2], Seen[1][2], Seen[0][3], Seen[1][3]);
 #endif
 	if (M.Turf && M.Turf->Vertices() > 0) Rework(*M.Turf, true);
 }
