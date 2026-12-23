@@ -1226,8 +1226,9 @@ void RidePlan::WeldPiece(long long Key, RideMesh& M) const
 			const WeldTile* T = Ts[K];
 			const size_t L = Ls[K];
 			const double W = Wt[K];
-			Out.H += W * T->H[L]; Out.D += W * T->D[L]; Out.S += W * T->S[L]; Out.Gx += W * T->Gx[L]; Out.Gz += W * T->Gz[L];
+			Out.H += W * T->S[L] * T->H[L]; Out.D += W * T->D[L]; Out.S += W * T->S[L]; Out.Gx += W * T->Gx[L]; Out.Gz += W * T->Gz[L];
 		}
+		if (Out.S > 0.0) Out.H /= Out.S;   // (the height of the points that set one: one past the road's reach has none)
 		return Out;
 	};
 	// Every sheet's triangles by cell: this piece's own and the others'.
