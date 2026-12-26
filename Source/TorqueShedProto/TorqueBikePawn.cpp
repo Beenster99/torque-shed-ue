@@ -2721,18 +2721,22 @@ void ATorqueBikePawn::PressIgnition()
 	if (Sim->EngineOn || Sim->IsStarting())
 	{
 		Sim->StopEngine();
+		if (Sound) Sound->StopCrank();
 		EngineNote = TEXT("Engine off");
 		EngineNoteFor = 1.2;
 	}
 	else
 	{
 		Sim->FuelLitres = Dash.FuelLitres;
-		const std::string Why = Sim->StartEngine();
+		// (its own starter motor, or its kick start, for as long as that takes to fire it)
+		const double CrankFor = Sound ? Sound->CrankSeconds() : 0.0;
+		const std::string Why = Sim->StartEngine(0.0, CrankFor);
 		if (!Why.empty())
 		{
 			EngineNote = UTF8_TO_TCHAR(Why.c_str());
 			EngineNoteFor = 2.0;
 		}
+		else if (CrankFor > 0.0) Sound->TurnOver();
 		else if (Sfx) Sfx->PlayOn(TEXT("starter"), Root, FVector(0.0, 0.0, 45.0), 0.0f, 0.8f);
 	}
 }
@@ -3793,7 +3797,12 @@ void ATorqueBikePawn::UpdateGhostLook()
 	// hair hidden). Mode 2 (the last GHOST_FADE s): its own materials back under a green fill
 	// (M_RideGhostFill, the overlay) that clears to nothing, so it comes back solid.
 	const double Look = Sim ? Sim->GhostLook() : 0.0;
-	const int32 Want = Look <= 0.0 ? 0 : (Look >= 1.0 ? 1 : 2);
+	// From your own saddle there is no wire: the bike fills the bottom of the view, and as bare green lines
+	// it read as a graphics fault (beenster on 178, Spean Bridge). It stays solid under a faint green tint
+	// that clears with the ghost; other views and other riders still see the wire.
+	const APlayerController* const GhostPC = Cast<APlayerController>(GetController());
+	const bool bOwnSaddle = !bOnFoot && CameraMode == 1 && GhostPC && GhostPC->IsLocalController() && GhostPC->GetViewTarget() == this;
+	const int32 Want = Look <= 0.0 ? 0 : (Look >= 1.0 && !bOwnSaddle ? 1 : 2);
 	if (Want == 0)
 	{
 		if (GhostMode != 0)
@@ -3836,7 +3845,7 @@ void ATorqueBikePawn::UpdateGhostLook()
 	if (GhostFillMid)
 	{
 		GhostFillMid->SetVectorParameterValue(TEXT("Color"), Green);
-		GhostFillMid->SetScalarParameterValue(TEXT("Opacity"), (float)(Want == 2 ? 0.9 * Look : 0.9));
+		GhostFillMid->SetScalarParameterValue(TEXT("Opacity"), (float)(Want == 2 ? (bOwnSaddle ? 0.15 : 0.9) * Look : 0.9));
 	}
 	// The wire is the wireframe, or (not made yet) the fill, see-through.
 	UMaterialInterface* WireMat = GhostMid ? (UMaterialInterface*)GhostMid : (UMaterialInterface*)GhostFillMid;
@@ -5294,6 +5303,7 @@ void ATorqueBikePawn::UpdateSound(float Dt)
 	}
 	// Switched off and on again on the key (the sim's starter): heard catching once it fires.
 	if (Sim->EngineOn && !bEngineWas) Sound->Catch();
+	else if (!Sim->EngineOn && !Sim->IsStarting()) Sound->StopCrank();   // (let go, or down, before it fired)
 	bEngineWas = Sim->EngineOn;
 	TorqueSound::RideInputs In;
 	In.Rpm = Sim->Rpm;

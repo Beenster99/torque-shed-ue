@@ -144,6 +144,9 @@ def main():
                          "V4); 4 for an even-firing flat-plane four, whose firing (every 180 degrees) rings far above the rest")
     ap.add_argument("--line", action="store_true",
                     help="follow the one strongest line (the firing note, --per-cycle 4) instead of the harmonic comb")
+    ap.add_argument("--take", nargs=3, action="append", default=[], metavar=("FROM", "RPM", "KIND"),
+                    help="a stretch picked by eye off a spectrogram, instead of looking for them: seconds in, its revs there, "
+                         "on or off (the throttle). Give one for each loop")
     ap.add_argument("--min-rpm", type=float, default=1200.0, help="lowest revs to look for")
     ap.add_argument("--max-rpm", type=float, default=12000.0, help="highest revs to look for (the redline)")
     ap.add_argument("--hp", type=float, default=28.0, help="high-pass (wind rumble), Hz")
@@ -167,6 +170,15 @@ def main():
                 cands.append({"t": t, "rpm": float(np.median(tr[:, 1]) * RPM_PER_HZ), "score": float(tr[:, 2].mean()),
                               "jump": float(np.abs(np.log(ratio)).max()), "slope": float(slope), "tr": tr})
             t += 0.1
+        t = dur
+    if a.take:
+        for at, rpm, kind in a.take:
+            at, seed = float(at), float(rpm) / RPM_PER_HZ
+            c, _ = comb_spacing(x[int(at * sr):int(at * sr) + 4096], sr, seed * 0.94, seed * 1.06, seed * 0.002, nfft=1 << 15)
+            tr = track(x, sr, at, at + WIN + 0.2, c)
+            slope = np.log(tr[-1, 1] / tr[0, 1]) / (tr[-1, 0] - tr[0, 0])
+            cands.append({"t": at, "rpm": float(np.median(tr[:, 1]) * RPM_PER_HZ), "score": float(tr[:, 2].mean()),
+                          "jump": 0.0, "slope": float(slope), "tr": tr, "kind": kind})
         t = dur
     while t + WIN + 0.2 < dur:
         mid = x[int((t + WIN / 2 - 0.1) * sr):int((t + WIN / 2 + 0.1) * sr)]
@@ -207,7 +219,7 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     made = []
     rec_lo = min(c["rpm"] for c in smooth)
-    rec_hi = max(c["rpm"] for c in smooth if c["slope"] > 0.02)
+    rec_hi = max(c["rpm"] for c in smooth if a.take or c["slope"] > 0.02)
     if a.rpms:
         ladder = [float(r) for r in a.rpms.split(",")]
     else:
@@ -240,7 +252,9 @@ def main():
             sp, sc = comb_spacing(seg[:int(0.5 * sr)], sr, 8.0, 40.0, 0.02)
             tr = track(x, sr, a.idle[0], a.idle[1], sp)
         emit({"t": a.idle[0], "tr": tr, "slope": 0.0}, "off", span=a.idle[1] - a.idle[0])
-    for r in ladder:
+    for c in cands if a.take else []:
+        emit(c, c["kind"])
+    for r in [] if a.take else ladder:
         for kind in ("on", "off"):
             c = pick(r / 1.08, r * 1.08, kind)
             if c:

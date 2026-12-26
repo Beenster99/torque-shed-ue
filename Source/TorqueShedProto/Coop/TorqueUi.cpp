@@ -81,6 +81,15 @@ float TextFit(UCanvas* Canvas, const FString& Str, float X, float Y, float Px, f
 TArray<FString> WrapLines(const FString& Str, float Px, float MaxW, bool bBold)
 {
 	TArray<FString> Lines, Words;
+	// (a line break in the text is one here too: left inside a word it was drawn as a second line that
+	// nobody had counted, over the line below it; build 178's "About this place")
+	if (int32 Break = INDEX_NONE; Str.FindChar(TEXT('\n'), Break))
+	{
+		TArray<FString> Paragraphs;
+		Str.ParseIntoArrayLines(Paragraphs, true);
+		for (const FString& One : Paragraphs) Lines.Append(WrapLines(One, Px, MaxW, bBold));
+		return Lines;
+	}
 	Str.ParseIntoArray(Words, TEXT(" "), true);
 	FString Cur;
 	for (const FString& Word : Words)

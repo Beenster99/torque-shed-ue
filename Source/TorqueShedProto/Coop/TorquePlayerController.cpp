@@ -96,7 +96,12 @@ void ATorquePlayerController::BeginPlay()
 	const bool bUseSettings = FParse::Param(FCommandLine::Get(), TEXT("TorqueUseSettings"));
 	const bool bTest = !bUseSettings && (FParse::Param(FCommandLine::Get(), TEXT("TorqueNoInput")) || FParse::Param(FCommandLine::Get(), TEXT("TorqueNoSettings")));
 	if ((S.bSaved || bUseSettings) && !bTest) S.Apply(GetWorld());
-	else UE_LOG(LogTemp, Display, TEXT("Torque graphics: the saved settings are NOT applied (%s): the project's own are in use"), S.bSaved ? TEXT("a test run; -TorqueUseSettings applies them") : TEXT("never saved"));
+	else
+	{
+		UE_LOG(LogTemp, Display, TEXT("Torque graphics: the saved settings are NOT applied (%s): the project's own are in use"), S.bSaved ? TEXT("a test run; -TorqueUseSettings applies them") : TEXT("never saved"));
+		// (Lumen's quality goes by the preset all the same: the level's own is twice the price)
+		FTorqueSettings::ApplyLumen(GetWorld());
+	}
 	// A joined player: shed actions go to the host.
 	if (GetNetMode() == NM_Client)
 		if (UTorqueBuildSubsystem* B = UTorqueBuildSubsystem::Of(this)) B->Forward.BindUObject(this, &ATorquePlayerController::ForwardShed);

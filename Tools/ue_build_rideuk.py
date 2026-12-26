@@ -452,7 +452,7 @@ def road_material_scanned(L, tex, roles):
         lgrey = g.node(unreal.MaterialExpressionDesaturation, -600)
         g.link(lawn[0], lgrey)
         g.link(g.const(1.0), lgrey, "Fraction")
-        lawn[0] = g.lerp(lgrey, lawn[0], g.const(1.6))
+        lawn[0] = g.lerp(lgrey, lawn[0], g.const(L.LAND_PUSH))
         lawn[0] = g.op(unreal.MaterialExpressionMultiply, lawn[0], L.noise(g.m, 0.0003, 0.9, 1.07, -1200, g.y + 200))
         g.y += 140
         # (from about 150 m out, part of the way to the cover's own colour, as the land leans)
@@ -472,7 +472,8 @@ def road_material_scanned(L, tex, roles):
         lbc = g.node(unreal.MaterialExpressionComponentMask, -600, r=False, g=False, b=True, a=False)
         g.link(lawn[0], lbc)
         lawn[0] = g.op(unreal.MaterialExpressionAppendVector, lrg,
-                       g.op(unreal.MaterialExpressionMin, lbc, g.op(unreal.MaterialExpressionMultiply, lgc, const_b=0.4)))
+                       g.op(unreal.MaterialExpressionMax, g.op(unreal.MaterialExpressionMin, lbc, g.op(unreal.MaterialExpressionMultiply, lgc, const_b=0.4)),
+                            g.op(unreal.MaterialExpressionMultiply, lgc, const_b=L.LAND_BLUE_LEAST)))
         lwet = L.wetness(g)
         lawn[0] = g.op(unreal.MaterialExpressionMultiply, lawn[0], g.lerp(g.const(1.0), g.const(0.8 / 0.75), lwet))   # (the land's 0.8 wet, under the road's 0.75 below)
         lr_out = "R" if lawn[2].get_class().get_name() == "MaterialExpressionTextureSample" else ""

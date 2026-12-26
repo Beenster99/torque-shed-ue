@@ -1040,12 +1040,12 @@ bool BikeSim::ShiftDown()
 	return true;
 }
 
-std::string BikeSim::StartEngine(double Struggle)
+std::string BikeSim::StartEngine(double Struggle, double CrankFor)
 {
 	if (EngineOn || Starting > 0.0) return "";
 	if (IsCrashed) return "Pick the bike up first.";
 	if (FuelLitres <= 0.0) return "Out of petrol.";
-	Starting = START_TIME + (Struggle >= STRUGGLE_FROM ? STRUGGLE_CRANK * Clamp(Struggle, 0.0, 1.0) : 0.0);
+	Starting = (CrankFor > 0.0 ? CrankFor : START_TIME) + (Struggle >= STRUGGLE_FROM ? STRUGGLE_CRANK * Clamp(Struggle, 0.0, 1.0) : 0.0);
 	return "";
 }
 

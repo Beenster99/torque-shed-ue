@@ -91,6 +91,9 @@ struct Looks
 	// The engine's local exposure: how much of the scene's contrast stays in the shadows and in the
 	// highlights (lower lifts the shade without lifting the sky). The level's were 0.7 and 0.75.
 	double LocalShadowContrast = 0.7, LocalHighlightContrast = 0.75;
+	// [grey days] The same for the highlights under a dull sky by day: a grey sky is far brighter than the
+	// land, and at 0.75 it burnt out to a flat white with no cloud in it (build 178, Spean Bridge).
+	double LocalHighlightDull = 0.55;
 
 	// --- Air (stage 1) ---
 	// The haze by how far you can see (km): times the level's, over 8 km (below that the fog takes
@@ -101,6 +104,11 @@ struct Looks
 	// A dull sky whitens the air (the faked overcast): Mie times, Rayleigh (the blue) times; and with
 	// real cloud drawn overhead, less of it is needed (stage 2).
 	double DullMie = 12.0, DullRayleigh = 0.08, DullMieClouds = 4.0, DullRayleighClouds = 0.35;
+	// [grey days] Under a dull sky the light is grey, but what was left of the air's own blue scattering and
+	// of the ozone (which takes the green out of a low sun) still coloured it: on 178's overcast rides grey
+	// tarmac came out blue-violet (red 0.75, blue 1.8 of its green; 0.9 and 1.0 in sun). The blue scattering
+	// goes this far to grey (same brightness) and the ozone goes by this share. 0 and 0: the old air.
+	double DullGreyAir = 0.85, DullOzoneGone = 0.9;
 	// The height fog under a dull sky, dry and wet: times the level's.
 	double FogDull = 2.0, FogWet = 3.0;
 	// The haze's own glow by night (a trace for the moon and the towns), as a share of the day's.
@@ -348,6 +356,9 @@ struct Sky
 	double MieScale = 1.0, RayleighScale = 1.0;   // times the level's atmosphere
 	double FogScale = 1.0;       // times the level's height fog (the viewer's haze included)
 	double FogGlow = 1.0, FogSunGlow = 1.0;       // the fog's own glow and its glow towards the sun, times the level's
+	double AirGrey = 0.0;        // [grey days] how far the air's blue scattering goes to grey, 0 .. 1
+	double OzoneScale = 1.0;     // the ozone, times the level's
+	double HighlightContrast = 0.75;   // the engine's local exposure, highlights
 	double FogLight = 1.0;       // [build 170] the haze's glow following a dull sky's dimmer light (times the above)
 	double LeafGlow = 1.0;       // [build 170] the light through the leaves left (MPC_Weather LeafGlow)
 	double ExposureStops = 0.0;  // added to the level's exposure bias

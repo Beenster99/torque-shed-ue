@@ -64,6 +64,7 @@ const NamedNumber Numbers[] = {
 	{"exposure_shade_open", &Looks::ExposureShadeOpen}, {"exposure_built_deg", &Looks::ExposureBuiltDeg},
 	{"exposure_follow_sun", &Looks::ExposureFollowSun}, {"exposure_follow_most", &Looks::ExposureFollowMost},
 	{"local_shadow_contrast", &Looks::LocalShadowContrast}, {"local_highlight_contrast", &Looks::LocalHighlightContrast},
+	{"local_highlight_dull", &Looks::LocalHighlightDull},
 	{"cloud_phase_g", &Looks::CloudPhaseG}, {"cloud_phase_g2", &Looks::CloudPhaseG2}, {"cloud_phase_blend", &Looks::CloudPhaseBlend},
 	{"cloud_ms_contribution", &Looks::CloudMsContribution}, {"cloud_ms_occlusion", &Looks::CloudMsOcclusion},
 	{"cloud_ms_eccentricity", &Looks::CloudMsEccentricity}, {"cloud_ms_octaves", &Looks::CloudMsOctaves}, {"cloud_ms_dull", &Looks::CloudMsDull},
@@ -79,6 +80,7 @@ const NamedNumber Numbers[] = {
 	{"humid_from", &Looks::HumidFrom}, {"humid_swell", &Looks::HumidSwell},
 	{"dull_mie", &Looks::DullMie}, {"dull_rayleigh", &Looks::DullRayleigh},
 	{"dull_mie_clouds", &Looks::DullMieClouds}, {"dull_rayleigh_clouds", &Looks::DullRayleighClouds},
+	{"dull_grey_air", &Looks::DullGreyAir}, {"dull_ozone_gone", &Looks::DullOzoneGone},
 	{"fog_dull", &Looks::FogDull}, {"fog_wet", &Looks::FogWet}, {"fog_night_glow", &Looks::FogNightGlow}, {"fog_follow_light", &Looks::FogFollowLight},
 	{"exposure_speed_up", &Looks::ExposureSpeedUp}, {"exposure_speed_down", &Looks::ExposureSpeedDown}, {"leaf_glow_dull", &Looks::LeafGlowDull},
 	{"low_heap_m", &Looks::LowHeapM}, {"cape_depth_per_100", &Looks::CapeDepthPer100},
@@ -305,6 +307,10 @@ Sky Compute(const Inputs& In, const Looks& L)
 	const double Drawn = In.bClouds ? 1.0 : 0.0;
 	S.MieScale = Lerp(1.0, Lerp(L.DullMie, L.DullMieClouds, Drawn), S.Dull) * Air;
 	S.RayleighScale = Lerp(1.0, Lerp(L.DullRayleigh, L.DullRayleighClouds, Drawn), S.Dull);
+	// [grey days] the light under a closed sky is grey, and the bright sky keeps its cloud.
+	S.AirGrey = Clamp01(L.DullGreyAir) * S.Dull;
+	S.OzoneScale = 1.0 - Clamp01(L.DullOzoneGone) * S.Dull;
+	S.HighlightContrast = Lerp(L.LocalHighlightContrast, std::min(L.LocalHighlightDull, L.LocalHighlightContrast), S.Dull * S.DayLight);
 	S.FogScale = Lerp(1.0, Lerp(L.FogDull, L.FogWet, S.WetLook), S.Dull) * std::max(In.Haze, 0.0) * Air;
 	S.FogGlow = Lerp(L.FogNightGlow, 1.0, S.DayLight);
 	S.FogSunGlow = S.DayLight;

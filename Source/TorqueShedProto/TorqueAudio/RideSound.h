@@ -78,7 +78,13 @@ public:
 	void SetEngine(std::shared_ptr<TorqueEngine::FBank> Bank);
 	bool HasEngine() const { return (bool)EngineVoice; }
 	// The engine's just caught off the starter (its first ragged firings and the revs flaring).
-	void Catch() { if (EngineVoice) EngineVoice->Catch(); }
+	void Catch() { if (EngineVoice) EngineVoice->Catch(); StopCrank(); }
+	// Turning it over: its recorded starter motor, or its kick start, from here until Catch (or StopCrank, the
+	// switch let go). CrankSeconds: how long that takes to the engine firing; 0 with no engine of its own.
+	double CrankSeconds() const;
+	void TurnOver();
+	void StopCrank() { CrankOff = true; }
+	bool Cranking() const { return CrankOn; }
 	const TorqueEngine::FVoice* EngineSound() const { return EngineVoice.get(); }
 
 	void Set(const RideInputs& In) { Target = In; }
@@ -187,6 +193,13 @@ private:
 
 	std::unique_ptr<TorqueEngine::FVoice> EngineVoice;
 	std::vector<float> EngineBuf;
+	// [better bike sounds, Dec 2026] In the helmet: its shell and padding take the top off the engine. And the
+	// chain: a soft whir off the sprockets, its links meeting the teeth, with the road speed.
+	std::vector<float> CrankTake;
+	double CrankPos = 0.0, CrankStep = 1.0, CrankGain = 0.0;
+	bool CrankOn = false, CrankOff = false, CrankKick = false;
+	double ShellLp = 0.0, ChainPhase = 0.0;
+	Biquad ChainBp;
 
 	void Retune();
 	int RetuneIn = 0;

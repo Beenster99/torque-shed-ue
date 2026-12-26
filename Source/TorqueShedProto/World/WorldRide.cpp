@@ -1269,6 +1269,7 @@ void RidePlan::LayRoad(const std::vector<P2>& Line, const std::vector<double>& H
 	const std::vector<double> Banks = RoadLine::BankOf(Line, Speeds);
 	Road.clear();
 	Net = std::make_shared<Network>();
+	MakeWeldStore();   // [junctions, opus56]
 	Bridges = Tunnels = 0;
 	std::vector<double> H(Line.size());
 	double Last = 0.0;
@@ -1493,8 +1494,15 @@ void RidePlan::LaySides(const std::vector<int>& Path)
 	if (!NodeLevelOld && Land)
 	{
 		std::vector<double> Ground(G.Nodes.size()), Lv(G.Nodes.size());
+		// ([junctions, opus56] by 1 km square, not in the map's order: that went back and forth over the ride's whole area,
+		// and each height tile was decoded again and again, most of a minute of a town ride's making)
+		std::vector<std::pair<long long, size_t>> ByPlace(G.Nodes.size());
 		for (size_t Nd = 0; Nd < G.Nodes.size(); ++Nd)
+			ByPlace[Nd] = {static_cast<long long>(std::floor(G.Nodes[Nd].X / 1000.0)) * 100003LL + static_cast<long long>(std::floor(G.Nodes[Nd].Z / 1000.0)), Nd};
+		std::sort(ByPlace.begin(), ByPlace.end());
+		for (const std::pair<long long, size_t>& Pl : ByPlace)
 		{
+			const size_t Nd = Pl.second;
 			const double Y = Land->Height(G.Nodes[Nd].X, G.Nodes[Nd].Z);
 			Ground[Nd] = Lv[Nd] = std::isnan(Y) ? std::nan("") : std::fmax(Y, 0.0);
 		}
@@ -3049,7 +3057,7 @@ std::shared_ptr<const RidePlan::WholeShape> RidePlan::WholeShapeOf(int Ji) const
 double RidePlan::RoadHeight(double X, double Z) const
 {
 	double Dist = 0.0, Height = 0.0, Half = 0.0, Cross = 0.0;
-	return Nearest(X, Z, Dist, Height, nullptr, &Half, nullptr, false, nullptr, &Cross) && Dist <= Half ? Height + Cross : std::nan("");
+	return Nearest(X, Z, Dist, Height, nullptr, &Half, nullptr, false, nullptr, &Cross) && Dist <= Half ? WeldHeight(X, Z, Height + Cross) : std::nan("");
 }
 
 double RidePlan::LandDrawnAt(double X, double Z, std::unordered_map<long long, double>* Cache) const
@@ -3533,6 +3541,7 @@ void AppendMesh(RideMesh& To, const RideMesh& From)
 		Channel(To.Col, From.Col, 3, 1.0f);
 		Channel(To.Alpha, From.Alpha, 1, 1.0f);
 		Channel(To.Uv1, From.Uv1, 2, 0.0f);
+		for (const std::pair<uint32_t, long long>& P : From.Parts) To.Parts.emplace_back(P.first + uint32_t(To.Idx.size()), P.second);
 		for (uint32_t I : From.Idx) To.Idx.push_back(I + uint32_t(V0));
 	}
 	std::shared_ptr<RideMesh> RideMesh::*const Subs[] = {&RideMesh::Extra, &RideMesh::Stone, &RideMesh::Masonry, &RideMesh::Render, &RideMesh::Roofing,
@@ -3554,7 +3563,7 @@ void AppendMesh(RideMesh& To, const RideMesh& From)
 }
 } // namespace
 
-void RidePlan::RoadPiece(int Which, int First, int Last, RideMesh& Out) const
+void RidePlan::RoadPieceUnwelded(int Which, int First, int Last, RideMesh& Out) const
 {
 	Out = RideMesh();
 	// [smooth junctions 4b] (the ride's road round a ring built whole: not drawn there, the ring's piece in its place)
@@ -3599,14 +3608,18 @@ void RidePlan::RoadPiece(int Which, int First, int Last, RideMesh& Out) const
 				}
 				Out.OriginX = Ox;   // (AppendMesh takes the first part's when this has none yet: the same)
 				Out.OriginZ = Oz;
-				for (int Ji : Rings) WholePiece(Ji, Out);
-				VergeLandColours(Out);
+				for (int Ji : Rings)
+				{
+					Out.Parts.emplace_back(uint32_t(Out.Idx.size()), WeldPart(WeldWhole, Ji));
+					WholePiece(Ji, Out);
+				}
+				if (!WeldMaking()) VergeLandColours(Out);   // (a raw piece: once it is welded)
 				return;
 			}
 		}
 	}
 	RoadPieceIn(Which, First, Last, -1e18, 1e18, std::nan(""), std::nan(""), Out);
-	VergeLandColours(Out);
+	if (!WeldMaking()) VergeLandColours(Out);   // (a raw piece: once it is welded)
 }
 
 void RidePlan::VergeLandColours(RideMesh& Out) const
@@ -3662,6 +3675,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 	if (std::isnan(Ox)) { Ox = Pts[size_t(First)].At.X; Oz = Pts[size_t(First)].At.Z; }
 	Out.OriginX = Ox;
 	Out.OriginZ = Oz;
+	Out.Parts.emplace_back(0u, WeldPart(WeldStrip, Which));   // [junctions, opus56]
 	// (a side road's paint stops short of the junctions at its ends)
 	// ([junction priority 168] but for a through road's arm at a junction where the ride gives way: on to its mouth)
 	const auto ThroughEnd = [this, Mine](int End)
@@ -3790,7 +3804,11 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			for (int End = 0; End < 2; ++End)
 			{
 				const int Wj = (End == 0 ? First == 0 : Last == int(Pts.size()) - 1) ? WholeAt(Which, End) : -1;
-				if (Wj >= 0 && WholeOf[size_t(Wj)].Owner == Which && WholeOf[size_t(Wj)].OwnerEnd == End) WholePiece(Wj, Out);
+				if (Wj >= 0 && WholeOf[size_t(Wj)].Owner == Which && WholeOf[size_t(Wj)].OwnerEnd == End)
+			{
+				Out.Parts.emplace_back(uint32_t(Out.Idx.size()), WeldPart(WeldWhole, Wj));
+				WholePiece(Wj, Out);
+			}
 			}
 			return;
 		}
@@ -5727,16 +5745,25 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 	{
 		if (End == 0 ? First != 0 : Last != Count - 1) continue;
 		const Knot* K = KnotAt(Which, End);
-		if (K != nullptr && K->Owner == Which && K->OwnerEnd == End) KnotPiece(*K, Out);
+		if (K != nullptr && K->Owner == Which && K->OwnerEnd == End)
+		{
+			Out.Parts.emplace_back(uint32_t(Out.Idx.size()), WeldPart(WeldKnot, static_cast<long long>(Which) * 2 + End));
+			KnotPiece(*K, Out);
+		}
 		// [smooth junctions stage 3] (a junction built whole, drawn with its owner's end)
 		const int Wj = Which > 0 ? WholeAt(Which, End) : -1;
-		if (Wj >= 0 && WholeOf[size_t(Wj)].Owner == Which && WholeOf[size_t(Wj)].OwnerEnd == End) WholePiece(Wj, Out);
+		if (Wj >= 0 && WholeOf[size_t(Wj)].Owner == Which && WholeOf[size_t(Wj)].OwnerEnd == End)
+			{
+				Out.Parts.emplace_back(uint32_t(Out.Idx.size()), WeldPart(WeldWhole, Wj));
+				WholePiece(Wj, Out);
+			}
 	}
 	// A side road's mouths on the ride's road, each with the piece its end is in.
 	for (int End = 0; End < 2 && Which > 0; ++End)
 	{
 		const Mouth& M = Mine->Mouths[End];
 		if (!M.Is || (End == 0 ? First != 0 : Last != Count - 1)) continue;
+		Out.Parts.emplace_back(uint32_t(Out.Idx.size()), WeldPart(WeldMouth, static_cast<long long>(Which) * 2 + End));
 		const double Half = Pts[size_t(End == 0 ? 0 : Count - 1)].Half;
 		const P2 MainAt = Road[size_t(M.MainIndex)].At;
 		const double MainAlongHere = Road[size_t(M.MainIndex)].Along;
@@ -6157,6 +6184,7 @@ void RidePlan::RoadPieceIn(int Which, int First, int Last, double KeepFrom, doub
 			}
 		}
 	}
+	Out.Parts.emplace_back(uint32_t(Out.Idx.size()), WeldPart(WeldApron, static_cast<long long>(Which) * 4096 + First / WeldPoints));
 	// [places stage 2] A pull-off made for a place beside this bit of road: gravel (the verge's grit, so
 	// M_RideRoad draws it in the gravel scan) from the road's edge out to its depth, tapering at its ends,
 	// its outer edge settled onto the ground.
